@@ -196,7 +196,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border
   <label for="s-pin"><span>永遠在最上層</span><input type="checkbox" id="s-pin"><span class="mut">切換時視窗會重新載入一次</span></label>
   <label for="s-top"><span>小條放在螢幕最上面</span><input type="checkbox" id="s-top"><span class="mut">打開後馬上收成小條，移到螢幕上緣中間，可以左右拖。關掉就回到右下角</span></label>
   <label for="s-keep"><span>關閉視窗後留在系統匣</span><input type="checkbox" id="s-keep"><span class="mut">由一個小常駐程式接手，關掉這裡會一起移除它</span></label>
-  <label for="s-fx"><span>動態光效</span><input type="checkbox" id="s-fx"><span class="mut">點陣球、貓頭鷹和邊框流光，只在工作進行中播放。關掉會換回簡單的圓環</span></label>
+  <label for="s-fx"><span>動態光效</span><input type="checkbox" id="s-fx"><span class="mut">點陣球和邊框流光只在工作時播放，貓頭鷹閒置一分鐘後會停下來。關掉會換回簡單的圓環</span></label>
   <label for="s-key"><span>快捷鍵 Alt + Shift + S</span><input type="checkbox" id="s-key"><span class="mut">在任何程式裡顯示或收起</span></label>
   <label for="s-note"><span>跳出通知</span><input type="checkbox" id="s-note"><span class="mut">視窗收起時，工作完成、失敗或在等你才通知</span></label>
   <label for="s-usage"><span>監看用量額度</span><input type="checkbox" id="s-usage"><span class="mut">在背景執行 Claude Code 內建的 /usage，不送訊息、不花額度。會要求「完整存取」權限</span></label>
@@ -273,12 +273,16 @@ function pet(n) {
     const h = Math.abs(Math.sin(n * 6)); set("b", `translate(0 ${(-h * 8).toFixed(1)})`); wings(122 + Math.sin(n * 12) * 12, -122 - Math.sin(n * 12) * 12); set("c", `translate(0 ${(-3 + (n * 9 % 9)).toFixed(1)}) rotate(${(Math.sin(n * 3) * 7).toFixed(1)} 37 20)`, (1 - (n * 9 % 9) / 14).toFixed(2));
   } else { const f = n * .7 % 1; set("b", sq(.965)); eye(0, 3.6); wings(6, -6); set("t", `translate(66 ${(14 + f * 14).toFixed(1)})`, (1 - f * .7).toFixed(2)); }
 }
+/* after a minute with nothing to do the owl is not drawn again until there is work, or the pointer comes by */
+const REST = 6e4; let restAt = Date.now() + REST;
+const wake = () => { restAt = Date.now() + REST; motion(); };
 function motion() {
   clearTimeout(motionId); if (document.hidden) return; const calmNow = !fx || matchMedia("(prefers-reduced-motion:reduce)").matches; if (!fx) return pet(null);
   const n = performance.now() / 1000; orbs = orbs.filter(o => o.cv.isConnected); const seen = orbs.filter(o => o.cv.offsetParent);
   for (const o of seen) if (o.go || !o.still) { paintOrb(o, o.go ? n : .6); o.still = true; }
   const mini = document.body.dataset.mode === "mini", idle = document.body.dataset.state === "idle";
-  if (calmNow) return pet(null); if (mini) pet(n); else if (idle) return;
+  if (calmNow) return pet(null); if (!mini || act() !== "idle") restAt = Date.now() + REST; else if (Date.now() > restAt) return pet(null);
+  if (mini) pet(n); else if (idle) return;
   if (!idle) for (const b of document.querySelectorAll(".beam i")) if (b.offsetParent) b.style.transform = `rotate(${n * 100 % 360}deg)`;
   motionId = setTimeout(() => requestAnimationFrame(motion), mini && act() === "idle" ? 125 : 36);
 }
@@ -741,7 +745,7 @@ async function mode(m) {
   document.body.dataset.mode = m; store.set("mode", m); if (m === "mini") $("set").hidden = true;
   if (m === "mini" && atTop()) await perch();
   else { const [width, height] = SIZE[m], high = await spot().then(q => q.high, () => false); await desk.window.place({ pin: high ? "top_left" : "bottom_right", width, height }).catch(() => { pending = true; }); }   // grow away from the nearer edge
-  tick(); motion();
+  tick(); wake();
 }
 const wants = () => ["overlay", "menu-bar", ...(store.get("key", false) ? ["shortcuts"] : []), ...(store.get("note", false) ? ["notifications"] : []), ...(store.get("code", false) || store.get("usage", false) || store.get("keep", false) ? ["full-access"] : [])];
 async function dress() {
@@ -772,6 +776,7 @@ async function dress() {
 async function asApp() {
   inApp = true; document.documentElement.classList.add("app"); for (const b of document.querySelectorAll(".app-only")) b.hidden = false;
   desk.app.dock.setIcon(appIcon()).catch(() => {});
+  $("mini").onpointermove = () => { if (restAt - Date.now() < REST - 1000) wake(); };
   $("b-mini").onclick = () => mode("mini"); $("m-open").onclick = $("m-up").onclick = () => mode("full");
   $("b-hide").onclick = $("m-hide").onclick = tuck;
   $("b-set").onclick = () => { $("set").hidden = !$("set").hidden; }; $("s-close").onclick = () => { $("set").hidden = true; };
@@ -809,6 +814,7 @@ $("tabs").onclick = e => { const f = e.target.dataset?.f; if (!f) return; filter
 document.addEventListener("visibilitychange", () => {
   document.body.classList.toggle("still", document.hidden);
   if (document.hidden) { clearTimeout(clockId); return; }
+  wake();
   if (inApp && !calm.matches) $("full").animate([{ transform: "translateY(18px)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 190, easing: "cubic-bezier(.2,.8,.3,1)" });
   if (pending && inApp) { pending = placed = false; dress(); }
   if (Date.now() - syncedAt > 6e4 && !autoErr) pull(); else plan();
