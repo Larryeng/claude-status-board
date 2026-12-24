@@ -6,48 +6,145 @@ A small window for the corner of your Windows desktop that shows what Claude is 
 
 ![The full panel: working on the left, waiting for you on the right](images/board.png)
 
-> A personal project. It is not made or endorsed by Anthropic. Claude is a trademark of Anthropic. The interface is in Traditional Chinese only for now.
+> A personal project. It is not made or endorsed by Anthropic. Claude is a trademark of Anthropic.
 
-## Install the terminal version
+## What it does
 
-You need Windows 10 or 11 and [Claude Code](https://code.claude.com/docs), signed in. No Python or Node.js.
+- **What is happening now:** the task, its current step and how far along it is. The colour changes when Claude is waiting for you.
+- **Limits:** five-hour and weekly usage, and when each resets. Updated by itself.
+- **Schedule:** what runs in the next 24 hours, and whether the last run worked.
+- **Stays in the tray:** close the window and an icon next to the clock still shows your usage.
+- **Small bar:** shrinks to a strip at the lower right or the top of the screen, with an owl that acts out what is going on.
+- **Terminal:** type `claudetop` to watch full screen.
+
+![The small bar in five states: idle, writing, researching, waiting for you, done](images/bar.png)
+
+## Which one to install
+
+| | Terminal: `claudetop` | Desktop board |
+|---|---|---|
+| Good for | People who live in a terminal | People who want a window and a tray icon |
+| Language | English and Traditional Chinese | Traditional Chinese only, for now |
+| How | One command | Ask Claude to create it, then press Install |
+| Usage limits | Yes | Yes |
+| Claude Code on this computer | Yes | Yes |
+| Chats, Duet and schedule | Only while the desktop board is open | Yes |
+
+Both need Windows 10 or 11 and [Claude Code](https://code.claude.com/docs), signed in, because that is what they ask for the usage figures. No Python or Node.js.
+
+## Install claudetop
+
+Paste this into PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/Larryeng/claude-status-board/main/install.ps1 | iex
 ```
 
-Open a new terminal and type `claudetop`. Press `q` to leave, `1` `2` `3` to switch views, `w` if the owl looks too thin or too wide. `claudetop --once` prints the state and exits.
+What that command does:
 
-The script compiles the source on your computer with the C# compiler that ships with Windows; it downloads no ready-made program. To read it first, clone the repository and run `.\install.ps1`.
+1. Downloads the source code of `claudetop` from this repository.
+2. Compiles it on your computer with the C# compiler that ships with Windows. No ready-made program is downloaded.
+3. Puts `claudetop.exe` in `%USERPROFILE%\.local\bin`, and adds that folder to your own PATH if it is missing.
 
-![claudetop](images/claudetop.png)
+It needs no administrator rights. To read the script before running it, clone the repository, open [`install.ps1`](install.ps1), then run `.\install.ps1`.
+
+Now open a new terminal and type:
+
+```
+claudetop
+```
+
+![claudetop in English](images/claudetop.en.png)
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `claudetop` | Watch full screen |
+| `claudetop --once` | Print the current state and exit |
+| `claudetop --lang en` | Use English this time (`zh` for Chinese) |
+| `claudetop --add-path` | Add the program's folder to your PATH |
+| `claudetop --version` | Show the version |
+| `claudetop --help` | Show this list |
+
+### Keys
+
+| Key | What it does |
+|---|---|
+| `1` `2` `3` or Tab | Switch between tasks, schedule and programs |
+| `↑` `↓` | Scroll |
+| `r` | Refresh now |
+| `l` | Switch between English and Chinese, and remember it |
+| `s` | Show or hide the owl |
+| `w` | Use the other drawing if the owl looks too thin or too wide |
+| `q` | Quit |
+
+It starts in Chinese when Windows is in Chinese, and in English otherwise.
 
 ## Install the desktop board
 
-The board is a Claude artifact, and each person creates their own copy.
+The board is a Claude artifact. Each person creates their own copy, so your data stays yours.
 
-1. Start a chat with Claude and paste [this request](docs/publish-prompt.md).
+1. Start a chat with Claude and paste [this request](docs/publish-prompt.en.md). Claude creates the board for you.
 2. Open the new artifact in the **Claude desktop app** and press 安裝 (Install) on the page.
-3. In the board, press 允許並開始 (Allow and start), then 開啟用量監看 (Watch usage) and 安裝常駐程式 (Install the companion). The companion keeps the tray icon after you close the window.
+3. In the board, press 允許並開始 (Allow and start).
+4. Press 開啟用量監看 (Watch usage), then 安裝常駐程式 (Install the companion). The companion keeps the tray icon after you close the window.
 
-Scheduled tasks and Claude Code sessions on this computer appear by themselves. Work in ordinary chats appears only when Claude reports it: see [docs/report.md](docs/report.md).
+The icon may start out hidden behind `^` on the taskbar. Drag it out and it stays.
 
-![The small bar in five states](images/bar.png)
+### Let Claude report its work
+
+Scheduled tasks and Claude Code sessions on this computer appear by themselves. **Work in ordinary chats appears only when Claude reports it.** [This page](docs/report.en.md) has the instruction to add to your Claude settings.
+
+Without a report, the board watches the five-hour figure. If it rises, the board says that Claude is working, a few minutes late and without details.
 
 ## What it reads and writes
 
-- Reads `~/.claude/projects` (Claude Code session logs, processed on your computer) and your list of scheduled tasks, through Claude's "Claude Code Remote" connector.
-- Runs a usage query in `claude`. It sends nothing to a model and costs nothing.
-- Writes `~/.claude-board`, `~/.local/bin/claudetop.exe`, and the database of your own artifact.
-- Sends nothing to the author. The panel's font comes from jsDelivr.
+The board asks for full access because it reads files and runs programs. This is all it uses:
 
-Your board holds the names of your tasks, so **do not share your own artifact publicly**. Share this repository instead.
+| | What |
+|---|---|
+| Reads | Claude Code session logs in `~/.claude/projects`, processed on your computer only |
+| Reads | Your list of scheduled tasks, through Claude's "Claude Code Remote" connector |
+| Runs | A usage query in `claude`. It sends nothing to a model and costs nothing |
+| Writes | `~/.claude-board` (the companion and the current state) and `~/.local/bin/claudetop.exe` |
+| Writes | The database of your own artifact: usage figures, renewal date, install log |
+
+- Nothing is sent to the author of this project.
+- The panel's typeface is downloaded from jsDelivr.
+- Your board holds the names of your tasks, so **do not share your own artifact publicly**. Share this repository instead.
+
+## Remove
+
+- **claudetop:** if you installed it from the board, press 移除 (Remove) in its settings. If you used the command, clone the repository and run `.\install.ps1 -Uninstall`.
+- **Desktop board:** first turn off 關閉視窗後留在系統匣 (Stay in the tray) in its settings, which also removes the companion. Then uninstall it under Installed apps in Windows, and delete the artifact in Claude.
 
 ## Limits
 
 - The usage query is internal to Claude Code, not a public API, and may stop working when Claude Code changes.
+- Claude Duet's own credit has no automatic source yet. It shows only when there is data.
 - The tray companion is Windows only. `claudetop` also compiles with Mono, tried on Linux with sample data only.
+
+## Development
+
+```
+board/
+  index.html          the board: one file, no build step
+  orbs.js             the dotted-orb animation
+  tray.cs.txt         the tray companion (C# 5, WinForms)
+  top.cs.txt          claudetop (C# 5)
+  round.ttf           the typeface of the tray popup
+  capabilities.json   what the artifact has to declare
+install.ps1           the claudetop installer
+```
+
+Keep both programs to C# 5: the compiler that ships with Windows goes no further. When you change one, raise its version so that installed copies update:
+
+- `Version` in `tray.cs.txt` must equal `KEEP` in `index.html`
+- `Version` in `top.cs.txt` must equal `CLI` in `index.html`
+
+An English version of the desktop board would be a welcome contribution.
 
 ## License
 
-[MIT](LICENSE). The dotted-orb animation and the typeface come from other projects: see [THIRD_PARTY.md](THIRD_PARTY.md).
+The code and the owl are under the [MIT License](LICENSE). The dotted-orb animation and the typeface come from other projects: see [THIRD_PARTY.md](THIRD_PARTY.md).
