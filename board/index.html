@@ -195,7 +195,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border
 </style>
 <section id="set" hidden aria-label="設定">
   <h2>設定</h2>
-  <label for="s-pin"><span>永遠在最上層</span><input type="checkbox" id="s-pin"><span class="mut">切換時視窗會重新載入一次</span></label>
+  <label for="s-pin"><span>永遠在最上層</span><input type="checkbox" id="s-pin"><span class="mut">不會被其他視窗蓋住。切換時會重新載入，再回到右下角</span></label>
   <label for="s-top"><span>小條放在螢幕最上面</span><input type="checkbox" id="s-top"><span class="mut">打開後馬上收成小條，移到螢幕上緣中間，可以左右拖。關掉就回到右下角</span></label>
   <label for="s-keep"><span>關閉視窗後留在系統匣</span><input type="checkbox" id="s-keep"><span class="mut">由一個小常駐程式接手，關掉這裡會一起移除它</span></label>
   <label for="s-fx"><span>動態光效</span><input type="checkbox" id="s-fx"><span class="mut">點陣球和邊框流光只在工作時播放，貓頭鷹閒置一分鐘後會停下來。關掉會換回簡單的圓環</span></label>
@@ -758,6 +758,8 @@ async function mode(m) {
   else { const [width, height] = SIZE[m], high = await spot().then(q => q.high, () => false); await desk.window.place({ pin: high ? "top_left" : "bottom_right", width, height }).catch(() => { pending = true; }); }   // grow away from the nearer edge
   tick(); wake();
 }
+/* A window that has just opened or reloaded stands wherever Claude put it, often the middle of the screen: always bring it home. */
+async function settle() { const m = document.body.dataset.mode = store.get("mode", "full"); if (m === "mini" && atTop()) await perch(); else await dock(); tick(); wake(); }
 const wants = () => ["overlay", "menu-bar", ...(store.get("key", false) ? ["shortcuts"] : []), ...(store.get("note", false) ? ["notifications"] : []), ...(store.get("code", false) || store.get("usage", false) || store.get("keep", false) ? ["full-access"] : [])];
 async function dress() {
   const st = await desk.permissions.state();
@@ -768,7 +770,7 @@ async function dress() {
     let bg = store.get("bg", ""); if (!bg) store.set("bg", bg = matchMedia("(prefers-color-scheme:dark)").matches ? "#1f1e1d" : "#faf9f5");
     const r = await desk.window.setOptions({ frame: false, dragHeight: 0, alwaysOnTop: store.get("pin", true), hasShadow: true, roundedCorners: true, resizable: true, maximizable: false, fullscreenable: false, backgroundColor: bg, width: 400, height: 640, minWidth: 280, minHeight: 52 }).catch(() => null);
     if (r?.reloading) return; pending = r?.applied === "next_open";
-    if (!pending && !placed) { placed = true; document.body.dataset.mode = store.get("mode", "full"); if (store.get("docked", false)) mode(document.body.dataset.mode); else { store.set("docked", true); dock(); } }
+    if (!pending && !placed) { placed = true; settle(); }
   }
   later("services", booted ? 0 : 500, services); booted = true;
   const ask = wants().filter(p => st[p] === "prompt"), no = ["overlay", "menu-bar"].filter(p => st[p] === "denied"), c = $("setup");
