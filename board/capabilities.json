@@ -1,0 +1,6 @@
+{
+  "db": {},
+  "desktop": {},
+  "mcp": { "servers": [{ "server": "Claude Code Remote", "tools": ["list_triggers"] }] },
+  "ui": { "claims": "all" }
+}

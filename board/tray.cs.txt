@@ -1,0 +1,345 @@
+// Claude 狀態板 常駐程式. Shows a tray icon while the status board's own window is closed.
+// Built on this computer with the C# 5 compiler that ships with Windows; no packages, no network calls of its own.
+//   ClaudeBoardTray.exe                resident: one copy, holds the tray icon
+//   ClaudeBoardTray.exe --link         held open by the board's window; when it ends, the resident takes over
+//   ClaudeBoardTray.exe --quit         asks the resident to end
+//   ClaudeBoardTray.new.exe            a fresh build: ends the old resident, takes its file name, starts it, and leaves. The window that made it may close meanwhile.
+//   ClaudeBoardTray.exe --face         writes to face.txt which typeface the panel can use
+// It must live outside AppData: Claude is a packaged app, so what its windows write there is kept in a private copy that nothing else sees.
+// Files, all in this program's own folder: state.json (written by the board), usage.json, resident.txt, running.txt, version.txt and error.txt (written here), round.ttf (the board's rounded typeface, optional).
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+static class Program {
+    public const string Link = "Local\\ClaudeBoard.Link", One = "Local\\ClaudeBoard.Resident", Quit = "Local\\ClaudeBoard.Quit", Linked = "Local\\ClaudeBoard.Linked";
+    public static readonly string Dir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+
+    public const string Version = "1";                                    // the same as KEEP in the board's page
+    static string At(string name) { return Path.Combine(Dir, name); }
+    static string Read(string name) { try { return File.ReadAllText(At(name)).Trim(); } catch { return ""; } }
+    static void Write(string name, string text) { try { File.WriteAllText(At(name), text); } catch { } }
+    static void Note(object e) { Write("error.txt", DateTime.UtcNow.ToString("o") + " v" + Version + " " + e); }
+
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+
+    [STAThread]
+    static int Main(string[] args) {
+        string cmd = args.Length > 0 ? args[0] : "";
+        if (cmd == "--link") return Hold();
+        if (cmd == "--quit") { using (var q = new EventWaitHandle(false, EventResetMode.AutoReset, Quit)) q.Set(); return 0; }
+        if (cmd == "--face") { Flyout.Face(); return 0; }
+        AppDomain.CurrentDomain.UnhandledException += delegate(object o, UnhandledExceptionEventArgs e) { Note(e.ExceptionObject); };
+        Application.ThreadException += delegate(object o, ThreadExceptionEventArgs e) { Note(e.Exception); };       // one bad redraw must not end the program
+        bool fresh = Path.GetFileName(Assembly.GetExecutingAssembly().Location).EndsWith(".new.exe", StringComparison.OrdinalIgnoreCase), mine;
+        using (var one = new Mutex(false, One)) {
+            try { mine = one.WaitOne(0); } catch (AbandonedMutexException) { mine = true; }
+            if (!mine) {
+                if (Read("running.txt") == Version) return 0;             // this version is already there
+                using (var q = new EventWaitHandle(false, EventResetMode.AutoReset, Quit)) q.Set();
+                try { mine = one.WaitOne(15000); } catch (AbandonedMutexException) { mine = true; }
+                if (!mine) return 0;                                      // the old one would not go: it keeps the icon
+            }
+            using (var q = new EventWaitHandle(false, EventResetMode.AutoReset, Quit)) q.Reset();
+            if (fresh && Swap()) { one.ReleaseMutex(); Process.Start(new ProcessStartInfo(At("ClaudeBoardTray.exe")) { UseShellExecute = true, WorkingDirectory = Dir }); return 0; }
+            Write("running.txt", Version);
+            try { SetProcessDPIAware(); } catch { }
+            Application.EnableVisualStyles();
+            Application.Run(new Resident());
+            Write("running.txt", ""); GC.KeepAlive(one);
+        }
+        return 0;
+    }
+
+    // Takes over the old file name, so that Windows still knows the icon the person dragged out. If that fails the fresh copy stays on itself.
+    static bool Swap() {
+        for (int i = 0; i < 40; i++) {
+            try { File.Copy(Assembly.GetExecutingAssembly().Location, At("ClaudeBoardTray.exe"), true); Write("version.txt", Version); return true; }
+            catch (Exception e) { Note(e); Thread.Sleep(250); }
+        }
+        return false;
+    }
+
+    // Owns the link until the board's window ends: then Windows kills this process, or its input closes.
+    static int Hold() {
+        using (var link = new Mutex(false, Link)) {
+            try { if (!link.WaitOne(5000)) return 1; } catch (AbandonedMutexException) { }
+            using (var told = new EventWaitHandle(false, EventResetMode.AutoReset, Program.Linked)) told.Set();
+            Console.WriteLine("linked");
+            bool up = false;                                          // say whether the resident is really there
+            for (int i = 0; i < 80 && !up; i++) { try { using (Mutex.OpenExisting(One)) up = Read("running.txt") == Version; } catch { } if (!up) Thread.Sleep(250); }
+            Console.WriteLine(up ? "resident yes" : "resident no");
+            try { while (Console.In.ReadLine() != null) { } } catch { }
+            try { link.ReleaseMutex(); } catch { }
+        }
+        return 0;
+    }
+}
+
+class Meter { public string Key; public double Pct; public DateTime Reset; }
+class Next { public DateTime At; public string Name; }
+
+class Board {
+    public List<Meter> Meters = new List<Meter>();
+    public List<Next> Nexts = new List<Next>();
+    public DateTime UsageAt = DateTime.MinValue, Renew = DateTime.MinValue, DuetReset = DateTime.MinValue, DuetAt = DateTime.MinValue;
+    public double DuetUsed = -1, DuetTotal = 0;
+
+    static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    public static DateTime When(object ms) { double d = Num(ms); return d <= 0 ? DateTime.MinValue : Epoch.AddMilliseconds(d).ToLocalTime(); }
+    public static double Num(object o) { try { return o == null ? 0 : Convert.ToDouble(o, System.Globalization.CultureInfo.InvariantCulture); } catch { return 0; } }
+    static object Get(IDictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) ? v : null; }
+
+    public void Load(string file) {
+        string text; try { text = File.ReadAllText(file, Encoding.UTF8); } catch { return; }
+        IDictionary<string, object> o; try { o = new JavaScriptSerializer().DeserializeObject(text) as IDictionary<string, object>; } catch { return; }
+        if (o == null) return;
+        var rows = Get(o, "rows") as IEnumerable; DateTime at = When(Get(o, "usageAt"));
+        if (rows != null && at >= UsageAt) {
+            UsageAt = at; Meters.Clear();
+            foreach (object r in rows) { var m = r as IDictionary<string, object>; if (m != null) Meters.Add(new Meter { Key = Convert.ToString(Get(m, "k")), Pct = Num(Get(m, "pct")), Reset = When(Get(m, "reset")) }); }
+        }
+        var next = Get(o, "next") as IEnumerable;
+        if (next != null) { Nexts.Clear(); foreach (object r in next) { var m = r as IDictionary<string, object>; if (m != null) Nexts.Add(new Next { At = When(Get(m, "t")), Name = Convert.ToString(Get(m, "name")) }); } }
+        if (o.ContainsKey("renew")) Renew = When(Get(o, "renew"));
+        var duet = Get(o, "duet") as IDictionary<string, object>;
+        if (duet != null) { DuetUsed = Num(Get(duet, "used")); DuetTotal = Num(Get(duet, "total")); DuetReset = When(Get(duet, "reset")); DuetAt = When(Get(duet, "at")); } else DuetUsed = -1;
+    }
+    public Meter Of(string key) {
+        foreach (var m in Meters) if (m.Key == key) return m.Reset != DateTime.MinValue && m.Reset < DateTime.Now ? new Meter { Key = key, Pct = 0, Reset = DateTime.MinValue } : m;
+        return null;
+    }
+    public bool HasDuet { get { return DuetUsed >= 0 && DuetReset > DateTime.Now; } }
+    public Next Upcoming(int skip) { foreach (var n in Nexts) if (n.At > DateTime.Now && skip-- <= 0) return n; return null; }
+}
+
+class Resident : ApplicationContext {
+    readonly NotifyIcon tray = new NotifyIcon();
+    readonly Control ui = new Control();
+    readonly Board board = new Board();
+    readonly System.Windows.Forms.Timer clock = new System.Windows.Forms.Timer();
+    readonly Flyout fly;
+    readonly string state = Path.Combine(Program.Dir, "state.json"), usage = Path.Combine(Program.Dir, "usage.json");
+    readonly ToolStripMenuItem auto = new ToolStripMenuItem("開機時自動啟動");
+    FileSystemWatcher watch; bool covered = true, reading; DateTime tried = DateTime.MinValue; IntPtr handle = IntPtr.Zero;
+    const string RunKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Run", RunName = "ClaudeBoardTray";
+
+    [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
+
+    public Resident() {
+        IntPtr made = ui.Handle; GC.KeepAlive(made);
+        fly = new Flyout(board, OpenBoard);
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("打開完整面板", null, delegate { OpenBoard(); });
+        menu.Items.Add("立即更新用量", null, delegate { tried = DateTime.MinValue; ReadUsage(); });
+        auto.Checked = RunValue() != null; auto.Click += delegate { SetRun(!auto.Checked); auto.Checked = RunValue() != null; }; menu.Items.Add(auto);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("結束", null, delegate { End(); });
+        tray.ContextMenuStrip = menu;
+        tray.MouseClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) fly.Toggle(); };
+        tray.MouseDoubleClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) OpenBoard(); };
+        board.Load(usage); board.Load(state);
+        try { watch = new FileSystemWatcher(Program.Dir, "state.json"); FileSystemEventHandler on = delegate { Later(delegate { board.Load(state); Refresh(); }); }; watch.Changed += on; watch.Created += on; watch.Renamed += delegate { Later(delegate { board.Load(state); Refresh(); }); }; watch.EnableRaisingEvents = true; } catch { }
+        clock.Interval = 30000; clock.Tick += delegate { Refresh(); if (!covered && (DateTime.Now - board.UsageAt).TotalMinutes > 10) ReadUsage(); }; clock.Start();
+        Start(WatchLink); Start(WatchQuit);
+    }
+    static void Start(ThreadStart f) { var t = new Thread(f); t.IsBackground = true; t.Start(); }
+    void Later(MethodInvoker f) { try { ui.BeginInvoke(f); } catch { } }
+
+    // While the board's window is open its link holds the mutex and it shows its own icon. The wait costs nothing.
+    void WatchLink() {
+        using (var link = new Mutex(false, Program.Link)) using (var told = new EventWaitHandle(false, EventResetMode.AutoReset, Program.Linked)) {
+            while (true) {
+                bool got; try { got = link.WaitOne(); } catch (AbandonedMutexException) { got = true; }
+                if (!got) continue;
+                link.ReleaseMutex();
+                Thread.Sleep(1200);                                   // a reload of the board lets go for a moment
+                bool free; try { free = link.WaitOne(0); } catch (AbandonedMutexException) { free = true; }
+                if (!free) continue;
+                link.ReleaseMutex(); Later(delegate { Cover(false); });
+                told.Reset();                                         // then sleep until the board links again
+                try { free = link.WaitOne(0); } catch (AbandonedMutexException) { free = true; }
+                if (free) { link.ReleaseMutex(); told.WaitOne(); }
+                Later(delegate { Cover(true); });
+            }
+        }
+    }
+    void WatchQuit() { using (var q = new EventWaitHandle(false, EventResetMode.AutoReset, Program.Quit)) { q.WaitOne(); Later(End); } }
+
+    void Cover(bool on) { covered = on; try { File.WriteAllText(Path.Combine(Program.Dir, "resident.txt"), (on ? "behind " : "shown ") + DateTime.UtcNow.ToString("o")); } catch { } if (on) { fly.Hide(); tray.Visible = false; } else { Refresh(); tray.Visible = true; if ((DateTime.Now - board.UsageAt).TotalMinutes > 2) ReadUsage(); } }
+    void Refresh() {
+        if (covered) return;
+        var five = board.Of("five"); var week = board.Of("week"); var next = board.Upcoming(0);
+        string tip = board.UsageAt == DateTime.MinValue ? "Claude 狀態板" : "五小時 " + Flyout.Pc(five) + "，每週 " + Flyout.Pc(week);
+        if (next != null) tip += "\n下一個 " + Flyout.Clock(next.At) + " " + next.Name;
+        tray.Text = tip.Length > 63 ? tip.Substring(0, 62) + "…" : tip;
+        int n = SystemInformation.SmallIconSize.Width; 
+        using (var b = Ring(n, five == null ? -1 : five.Pct / 100)) { IntPtr h = b.GetHicon(); tray.Icon = Icon.FromHandle(h); if (handle != IntPtr.Zero) DestroyIcon(handle); handle = h; }
+        fly.Invalidate();
+    }
+    public static Bitmap Ring(int n, double share) {
+        var b = new Bitmap(n, n);
+        using (var g = Graphics.FromImage(b)) {
+            g.SmoothingMode = SmoothingMode.AntiAlias; float w = n * .17f; var r = new RectangleF(w / 2 + .5f, w / 2 + .5f, n - w - 1, n - w - 1);
+            using (var p = new Pen(Color.FromArgb(share < 0 ? 255 : 100, 224, 138, 108), w)) g.DrawEllipse(p, r);
+            if (share > .02) using (var p = new Pen(share >= .85 ? Color.FromArgb(255, 90, 71) : Color.FromArgb(232, 132, 95), w)) { p.StartCap = p.EndCap = LineCap.Round; g.DrawArc(p, r, -90, (float)Math.Min(360, share * 360)); }
+        }
+        return b;
+    }
+
+    // Claude Code's own /usage: a local command that sends nothing to a model.
+    void ReadUsage() {
+        if (reading || (DateTime.Now - tried).TotalMinutes < 1) return; reading = true; tried = DateTime.Now;
+        Start(delegate {
+            string found = null;
+            try {
+                string exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local\\bin\\claude.exe");
+                var info = new ProcessStartInfo(File.Exists(exe) ? exe : "claude", "-p /usage --output-format json --no-session-persistence --strict-mcp-config --setting-sources \"\"");
+                info.UseShellExecute = false; info.CreateNoWindow = true; info.RedirectStandardInput = info.RedirectStandardOutput = info.RedirectStandardError = true; info.StandardOutputEncoding = Encoding.UTF8; info.WorkingDirectory = Path.GetTempPath();
+                using (var p = Process.Start(info)) { p.StandardInput.Close(); p.ErrorDataReceived += delegate { }; p.BeginErrorReadLine(); var read = p.StandardOutput.ReadToEndAsync(); if (read.Wait(45000)) found = Usage.ToState(read.Result); else p.Kill(); }
+            } catch { }
+            Later(delegate { reading = false; if (found == null) return; try { File.WriteAllText(usage, found, new UTF8Encoding(false)); } catch { } board.Load(usage); Refresh(); });
+        });
+    }
+
+    void OpenBoard() {
+        fly.Hide();
+        foreach (string root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.Programs), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) })
+            try { foreach (string f in Directory.GetFiles(root, "*.lnk", SearchOption.AllDirectories)) if (Path.GetFileName(f).Contains("狀態板")) { Process.Start(f); return; } } catch { }
+        tray.ShowBalloonTip(4000, "找不到狀態板的捷徑", "請從 Claude 桌面版的 File > Apps 打開。", ToolTipIcon.Info);
+    }
+    static object RunValue() { try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey)) return k == null ? null : k.GetValue(RunName); } catch { return null; } }
+    static void SetRun(bool on) { try { using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey)) { if (on) k.SetValue(RunName, "\"" + Assembly.GetExecutingAssembly().Location + "\""); else k.DeleteValue(RunName, false); } } catch { } }
+    void End() { if (File.Exists(Path.Combine(Program.Dir, "remove.flag"))) SetRun(false); tray.Visible = false; tray.Dispose(); ExitThread(); }
+}
+
+static class Usage {
+    static readonly string[] Months = "jan feb mar apr may jun jul aug sep oct nov dec".Split(' ');
+    public static string ToState(string json) {
+        var o = new JavaScriptSerializer().DeserializeObject(json.Substring(Math.Max(0, json.IndexOf('{')))) as IDictionary<string, object>;
+        if (o == null || Board.Num(o.ContainsKey("num_turns") ? o["num_turns"] : null) > 0) return null;
+        var rows = new List<object>();
+        foreach (string line in Convert.ToString(o.ContainsKey("result") ? o["result"] : "").Split('\n')) {
+            var m = Regex.Match(line, @"^\W*Current (session|week)(?:\s*\(([^)]+)\))?:\s*([\d.]+)%\s*used(.*)$", RegexOptions.IgnoreCase); if (!m.Success) continue;
+            string who = m.Groups[2].Value, key = m.Groups[1].Value.ToLower() == "session" ? "five" : who == "" || who.ToLower().Contains("all models") ? "week" : "week:" + who;
+            var r = Regex.Match(m.Groups[4].Value, @"resets\s+(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?,?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap])m", RegexOptions.IgnoreCase);
+            rows.Add(new Dictionary<string, object> { { "k", key }, { "pct", Board.Num(m.Groups[3].Value) }, { "reset", r.Success ? Reset(r) : 0 } });
+        }
+        return rows.Count == 0 ? null : new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "usageAt", Ms(DateTime.Now) }, { "rows", rows } });
+    }
+    static double Ms(DateTime t) { return Math.Floor((t.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds); }
+    // Claude Code prints the reset in this computer's own time zone.
+    static double Reset(Match r) {
+        DateTime now = DateTime.Now; int h = int.Parse(r.Groups[4].Value) % 12 + (r.Groups[6].Value.ToLower() == "p" ? 12 : 0), n = r.Groups[5].Success ? int.Parse(r.Groups[5].Value) : 0;
+        if (!r.Groups[1].Success) { DateTime t = now.Date.AddHours(h).AddMinutes(n); return Ms(t <= now ? t.AddDays(1) : t); }
+        int mo = Array.IndexOf(Months, r.Groups[1].Value.ToLower()) + 1; if (mo == 0) return 0;
+        int y = r.Groups[3].Success ? int.Parse(r.Groups[3].Value) : now.Year; var d = new DateTime(y, mo, int.Parse(r.Groups[2].Value), h, n, 0);
+        return Ms(!r.Groups[3].Success && d < now.AddDays(-20) ? d.AddYears(1) : d);
+    }
+}
+
+// The small panel above the icon. No taskbar button; it goes away with a click anywhere else.
+class Flyout : Form {
+    readonly Board b; readonly MethodInvoker open; readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer();
+    float s = 1, grow; DateTime gone = DateTime.MinValue; RectangleF button; bool hot;
+    static readonly Color Bg = Color.FromArgb(31, 30, 29), Ink = Color.FromArgb(243, 240, 232), Mut = Color.FromArgb(170, 163, 153), Line = Color.FromArgb(57, 54, 51), Orange = Color.FromArgb(217, 119, 87), Bad = Color.FromArgb(255, 145, 132);
+
+    public Flyout(Board board, MethodInvoker openBoard) {
+        b = board; open = openBoard; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; StartPosition = FormStartPosition.Manual; BackColor = Bg; DoubleBuffered = true; AutoScaleMode = AutoScaleMode.None;
+        anim.Interval = 16; anim.Tick += delegate { grow = Math.Min(1, grow + .07f); if (grow >= 1) anim.Stop(); Invalidate(); };
+        Deactivate += delegate { Hide(); gone = DateTime.Now; };
+        MouseMove += delegate(object o, MouseEventArgs e) { bool h = button.Contains(e.Location); if (h != hot) { hot = h; Cursor = h ? Cursors.Hand : Cursors.Default; Invalidate(); } };
+        MouseClick += delegate(object o, MouseEventArgs e) { if (button.Contains(e.Location)) open(); };
+    }
+    protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x80; p.ClassStyle |= 0x20000; return p; } }   // tool window, drop shadow
+    public void Toggle() {
+        if (Visible) { Hide(); return; }
+        if ((DateTime.Now - gone).TotalMilliseconds < 250) return;       // the click that closed it
+        Face();
+        using (var g = CreateGraphics()) s = g.DpiX / 96f;
+        Size = new Size((int)(340 * s), (int)(Tall() * s)); var a = Screen.FromPoint(Cursor.Position).WorkingArea; Location = new Point(a.Right - Width - (int)(12 * s), a.Bottom - Height - (int)(12 * s));
+        using (var p = Round(new RectangleF(0, 0, Width, Height), 12 * s)) Region = new Region(p);
+        grow = SystemInformation.IsMenuAnimationEnabled ? 0 : 1; Show(); Activate(); if (grow < 1) anim.Start();
+    }
+    int Rows() { int n = 0; while (n < 3 && b.Upcoming(n) != null) n++; return n; }
+    int Tall() { return 42 + 88 + (b.HasDuet ? 50 : 0) + (b.Renew > DateTime.Now ? 26 : 0) + (Rows() > 0 ? 37 + Rows() * 27 : 0) + 62; }
+    public static GraphicsPath Round(RectangleF r, float c) { var p = new GraphicsPath(); c = Math.Min(c, Math.Min(r.Width, r.Height) / 2) * 2; if (c < 1) { p.AddRectangle(r); return p; } p.AddArc(r.X, r.Y, c, c, 180, 90); p.AddArc(r.Right - c, r.Y, c, c, 270, 90); p.AddArc(r.Right - c, r.Bottom - c, c, c, 0, 90); p.AddArc(r.X, r.Bottom - c, c, c, 90, 90); p.CloseFigure(); return p; }
+    public static string Pc(Meter m) { return m == null ? "—" : Math.Round(m.Pct) + "%"; }
+    public static string Clock(DateTime t) { int d = (t.Date - DateTime.Now.Date).Days; return (d == 0 ? "" : d == 1 ? "明天 " : t.Month + "/" + t.Day + " ") + t.ToString("HH:mm"); }
+    static string Span(DateTime t) { var d = t - DateTime.Now; return d.TotalMinutes < 60 ? Math.Max(1, (int)d.TotalMinutes) + " 分後" : d.TotalHours < 24 ? (int)d.TotalHours + " 小時" + (d.Minutes > 0 ? " " + d.Minutes + " 分" : "") + "後" : (int)d.TotalDays + " 天後"; }
+
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAlias; g.Clear(Bg);
+        const float big = 23, text = 14, small = 13; float y = 14, W = 340, half = (W - 32 - 20) / 2;
+        T(g, "用量", text, Ink, 16, y, 100, false); y += 28;
+        Cell(g, "五小時已用", b.Of("five"), 16, y, half, big, small); Cell(g, "每週已用", b.Of("week"), 16 + half + 20, y, half, big, small); y += 88;
+        if (b.HasDuet) { T(g, "Duet 額度，截至 " + Clock(b.DuetAt), small, Mut, 16, y + 4, 180, false); T(g, "US$" + b.DuetUsed.ToString("0.00") + " / " + b.DuetTotal.ToString("0"), small, Ink, 190, y + 4, W - 206, true); Bar(g, 16, y + 27, W - 32, b.DuetTotal > 0 ? b.DuetUsed / b.DuetTotal : 0, Orange); y += 50; }
+        if (b.Renew > DateTime.Now) { int d = (b.Renew.Date - DateTime.Now.Date).Days; T(g, "Pro 續約", small, Mut, 16, y, 120, false); T(g, b.Renew.Month + "/" + b.Renew.Day + "，" + d + " 天後", small, Ink, 136, y, W - 152, true); y += 26; }
+        int n = Rows();
+        if (n > 0) { using (var p = new Pen(Line, Math.Max(1, s))) g.DrawLine(p, 16 * s, (y + 2) * s, (W - 16) * s, (y + 2) * s); T(g, "接下來", text, Ink, 16, y + 11, 200, false); y += 37; for (int i = 0; i < n; i++) { var x = b.Upcoming(i); T(g, x.Name, text, Ink, 16, y, W - 32 - 92, false); T(g, Clock(x.At), text, Mut, W - 106, y, 90, true); y += 27; } }
+        button = new RectangleF(16 * s, (y + 8) * s, (W - 32) * s, 40 * s);
+        using (var p = Round(button, 10 * s)) using (var f = new SolidBrush(hot ? Color.FromArgb(232, 135, 103) : Orange)) g.FillPath(f, p);
+        using (var f = F("打開完整面板", text)) using (var q = Set(StringAlignment.Center)) using (var k = new SolidBrush(Color.FromArgb(29, 18, 13))) g.DrawString("打開完整面板", f, k, button, q);
+    }
+    // The board's own rounded face, read from round.ttf the first time the panel opens. A line with a character it lacks is set whole in the Windows face.
+    static PrivateFontCollection own; static FontFamily round; static DateTime faceAt = DateTime.MinValue; static readonly HashSet<char> has = new HashSet<char>();
+    public static void Face() {
+        if (round != null) return;
+        try {
+            string f = Path.Combine(Program.Dir, "round.ttf"); if (!File.Exists(f) || File.GetLastWriteTimeUtc(f) == faceAt) return;
+            faceAt = File.GetLastWriteTimeUtc(f); own = new PrivateFontCollection(); has.Clear();
+            Chars(f); own.AddFontFile(f); if (has.Count > 0 && own.Families.Length > 0 && Draws(own.Families[0])) round = own.Families[0];
+        } catch { round = null; }
+        try { File.WriteAllText(Path.Combine(Program.Dir, "face.txt"), round == null ? "windows" : "round " + has.Count); } catch { }
+    }
+    // Tried on scrap paper first: three different characters must leave ink, and not the same ink, or they would come out as empty boxes.
+    static bool Draws(FontFamily f) {
+        var seen = new HashSet<string>();
+        using (var bmp = new Bitmap(40, 40)) using (var g = Graphics.FromImage(bmp)) using (var font = new Font(f, 28, FontStyle.Regular, GraphicsUnit.Pixel)) foreach (var t in new[] { "用", "量", "8" }) {
+            g.Clear(Color.Black); g.TextRenderingHint = TextRenderingHint.AntiAlias; g.DrawString(t, font, Brushes.White, 0, 0, StringFormat.GenericTypographic);
+            var k = new StringBuilder(); int ink = 0; for (int y = 0; y < 40; y += 2) for (int x = 0; x < 40; x += 2) { bool on = bmp.GetPixel(x, y).R > 100; if (on) ink++; k.Append(on ? '1' : '0'); }
+            if (ink < 8 || !seen.Add(k.ToString())) return false;
+        }
+        return true;
+    }
+    static void Chars(string file) {                                      // the characters in the file's cmap, format 4
+        using (var r = new BinaryReader(File.OpenRead(file))) {
+            Func<long, int> U = delegate(long at) { r.BaseStream.Position = at; int hi = r.ReadByte(); return hi * 256 + r.ReadByte(); };
+            Func<long, long> L = delegate(long at) { return U(at) * 65536L + U(at + 2); };
+            int n = U(4); long cmap = 0; for (int i = 0; i < n; i++) if (L(12 + i * 16) == 0x636D6170) cmap = L(12 + i * 16 + 8);
+            if (cmap == 0) return; int subs = U(cmap + 2);
+            for (int i = 0; i < subs; i++) {
+                long t = cmap + L(cmap + 4 + i * 8 + 4); if (U(t) != 4) continue; int seg = U(t + 6) / 2;
+                for (int k = 0; k < seg; k++) { int end = U(t + 14 + k * 2), start = U(t + 16 + seg * 2 + k * 2); for (int c = start; c <= end && c < 0xFFFF; c++) has.Add((char)c); }
+                return;
+            }
+        }
+    }
+    static bool Mine(string t) { if (round == null) return false; foreach (char c in t) if (!has.Contains(c)) return false; return true; }
+    Font F(string t, float px) { return Mine(t) ? new Font(round, px * s, FontStyle.Regular, GraphicsUnit.Pixel) : new Font("Microsoft JhengHei UI", px * s, FontStyle.Bold, GraphicsUnit.Pixel); }
+    static StringFormat Set(StringAlignment a) { return new StringFormat(StringFormat.GenericTypographic) { Alignment = a, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap }; }
+    // y is the top of a line box 1.45 times the size, as in the board's page
+    void T(Graphics g, string t, float px, Color c, float x, float y, float w, bool right) { using (var f = F(t, px)) using (var k = new SolidBrush(c)) using (var q = Set(right ? StringAlignment.Far : StringAlignment.Near)) g.DrawString(t, f, k, new RectangleF(x * s, y * s, w * s, px * 1.45f * s), q); }
+    void Cell(Graphics g, string name, Meter m, float x, float y, float w, float big, float small) {
+        bool high = m != null && m.Pct >= 85; T(g, name, small, Mut, x, y, w, false); T(g, m == null ? "—" : Math.Round(m.Pct * Ease()) + "%", big, high ? Bad : Ink, x, y + 16, w, false);
+        Bar(g, x, y + 51, w, m == null ? 0 : m.Pct / 100, high ? Bad : Orange);
+        T(g, m == null ? "還沒讀到" : m.Reset == DateTime.MinValue ? "還沒開始計時" : Span(m.Reset) + "重置", small, Mut, x, y + 62, w, false);
+    }
+    double Ease() { double k = 1 - grow; return 1 - k * k * k; }
+    void Bar(Graphics g, float x, float y, float w, double share, Color c) {
+        using (var p = Round(new RectangleF(x * s, y * s, w * s, 7 * s), 3.5f * s)) using (var f = new SolidBrush(Line)) g.FillPath(f, p);
+        float v = (float)(Math.Min(1, share) * Ease() * w); if (v > 1) using (var p = Round(new RectangleF(x * s, y * s, Math.Max(7, v) * s, 7 * s), 3.5f * s)) using (var f = new SolidBrush(c)) g.FillPath(f, p);
+    }
+}

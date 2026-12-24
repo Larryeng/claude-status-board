@@ -1,0 +1,346 @@
+// claudetop: Claude 狀態板 for the terminal, in the manner of htop.
+// Built on this computer with the C# 5 compiler that ships with Windows; no packages. It only reads:
+//   ~/.claude/projects                      what Claude Code sessions on this computer are doing
+//   ~/.claude-board/state.json       chats, automations and Claude Duet credit, as the board's window last saw them
+//   claude.exe, get_usage                   the plan limits; a local question that sends nothing to a model
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+
+class Job { public string Id, Title = "", Step = "", Source = "claude", Status = "running"; public DateTime Start; public int Done, Total; public bool Auto; }
+class Past { public string Title, Source; public DateTime End; public TimeSpan Took; public bool Ok; }
+class Limit { public string Key; public double Pct; public DateTime Reset; }
+class Soon { public DateTime At; public string Name; }
+class Proc { public int Pid; public string Kind; public double Cpu; public long Mem; public DateTime Start; public TimeSpan Used; }
+class Log { public long Stamp = -1; public string Title = "", Step = "", Cwd = "", LastStep = ""; public bool Over, Busy; public DateTime Start; }
+
+static class Top {
+    public const string Version = "1";
+    static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Shared = Path.Combine(Home, ".claude-board"), Projects = Path.Combine(Path.Combine(Home, ".claude"), "projects");
+    static readonly bool Windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
+
+    // ---------- entry ----------
+    [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int n);
+    [DllImport("kernel32.dll")] static extern bool GetConsoleMode(IntPtr h, out uint m);
+    [DllImport("kernel32.dll")] static extern bool SetConsoleMode(IntPtr h, uint m);
+    [DllImport("user32.dll", CharSet = CharSet.Auto)] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, string l, uint flags, uint ms, out IntPtr r);
+
+    static int Main(string[] args) {
+        string a = args.Length > 0 ? args[0] : "";
+        Encoding before = null; try { before = Console.OutputEncoding; Console.OutputEncoding = new UTF8Encoding(false); } catch { }
+        try {
+            if (a == "--version") { Console.WriteLine("claudetop " + Version); return 0; }
+            if (a == "--help" || a == "-h" || a == "/?") { Help(); return 0; }
+            if (a == "--add-path") { return AddPath(); }
+            if (a == "--once" || Console.IsOutputRedirected) { Once(); return 0; }
+            if (a != "") { Console.WriteLine("不認得「" + Clean(a, 40) + "」。"); Help(); return 2; }
+            Recall(); return Run();
+        } finally { try { if (before != null) Console.OutputEncoding = before; } catch { } }
+    }
+    // The two choices that last: whether the owl shows, and which of its two drawings suits this terminal's cells.
+    static readonly string Prefs = Path.Combine(Shared, "claudetop.ini");
+    static void Keep() { try { Directory.CreateDirectory(Shared); File.WriteAllText(Prefs, (pet ? "owl" : "plain") + " " + (wide ? "wide" : "narrow")); } catch { } }
+    static void Recall() { try { string t = File.Exists(Prefs) ? File.ReadAllText(Prefs) : ""; if (t.Contains("plain")) pet = false; if (t.Contains("wide")) wide = true; } catch { } }
+    static void Help() {
+        Console.WriteLine("claudetop            全螢幕監看，按 q 離開\nclaudetop --once     印出目前狀態就結束\nclaudetop --add-path 把這個程式的資料夾加進 PATH\nclaudetop --version  版本");
+    }
+    static bool OnPath() {
+        string me = Folder(); foreach (string p in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)) if (string.Equals(p.Trim().Trim('"').TrimEnd('\\', '/'), me, StringComparison.OrdinalIgnoreCase)) return true; return false;
+    }
+    static string Folder() { return Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location).TrimEnd('\\', '/'); }
+    static int AddPath() {
+        if (!Windows) { Console.WriteLine("只在 Windows 上需要。"); return 1; }
+        using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey("Environment")) {
+            string old = Convert.ToString(k.GetValue("Path", "", Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames)), me = Folder();
+            foreach (string p in old.Split(';')) if (string.Equals(Environment.ExpandEnvironmentVariables(p).TrimEnd('\\'), me, StringComparison.OrdinalIgnoreCase)) { Console.WriteLine("已經在 PATH 裡了。重新打開終端機就能用。"); return 0; }
+            k.SetValue("Path", old == "" ? me : old.TrimEnd(';') + ";" + me, Microsoft.Win32.RegistryValueKind.ExpandString);
+        }
+        IntPtr r; try { SendMessageTimeout(new IntPtr(0xffff), 0x1A, IntPtr.Zero, "Environment", 2, 2000, out r); } catch { }
+        Console.WriteLine("好了。重新打開終端機，就可以直接打 claudetop。"); return 0;
+    }
+
+    // ---------- what is known ----------
+    static readonly object Lock = new object();
+    static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue, RecursionLimit = 200 };
+    static List<Limit> limits = new List<Limit>(); static DateTime limitsAt = DateTime.MinValue, triedUsage = DateTime.MinValue; static bool asking; static string usageNote = "";
+    static List<Job> boardJobs = new List<Job>(), codeJobs = new List<Job>(); static List<Past> boardPast = new List<Past>(), codePast = new List<Past>(); static List<Soon> soon = new List<Soon>(); static List<Proc> procs = new List<Proc>();
+    static double duetUsed, duetTotal; static DateTime duetAt, duetReset, renew = DateTime.MinValue, stateStamp = DateTime.MinValue, usageStamp = DateTime.MinValue;
+    static bool boardOpen, haveState; static Job pulse; static DateTime pulseAt = DateTime.MinValue, seenJob = DateTime.MinValue, partyUntil = DateTime.MinValue; static bool partyOk; static string newest = null;
+
+    static IDictionary<string, object> Obj(object o) { return o as IDictionary<string, object>; }
+    static object Get(IDictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) ? v : null; }
+    static string S(object o) { return o == null ? "" : Convert.ToString(o, CultureInfo.InvariantCulture); }
+    static double N(object o) { double v; return o == null || o is string && !double.TryParse((string)o, NumberStyles.Float, CultureInfo.InvariantCulture, out v) ? 0 : Convert.ToDouble(o, CultureInfo.InvariantCulture); }
+    static IEnumerable<object> List(object o) { var a = o as IEnumerable; if (a == null || o is string) yield break; foreach (object x in a) yield return x; }
+    static DateTime When(object o) {                                      // milliseconds since 1970, or an ISO time
+        if (o == null) return DateTime.MinValue; DateTime t; double v;
+        if (o is string && !double.TryParse((string)o, NumberStyles.Float, CultureInfo.InvariantCulture, out v)) return DateTime.TryParse((string)o, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out t) ? t.ToLocalTime() : DateTime.MinValue;
+        v = N(o); return v < 1e11 || v > 1e14 ? DateTime.MinValue : new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(v).ToLocalTime();
+    }
+    // Titles come from logs and chats: no control character may reach the terminal.
+    static string Clean(string t, int max) { var b = new StringBuilder(); foreach (char c in t ?? "") { if (b.Length >= max) break; b.Append(c < ' ' || c >= 0x7f && c < 0xa0 || c == 0x200e || c == 0x200f || c >= 0x202a && c <= 0x202e || c >= 0x2066 && c <= 0x2069 ? ' ' : c); } return b.ToString().Trim(); }
+    static string ReadText(string f) { using (var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) using (var r = new StreamReader(s, Encoding.UTF8)) return r.ReadToEnd(); }
+
+    static void ReadBoard() {
+        string f = Path.Combine(Shared, "state.json"), res = Path.Combine(Shared, "resident.txt");
+        try { boardOpen = File.Exists(res) ? ReadText(res).StartsWith("behind") : File.Exists(f) && (DateTime.UtcNow - File.GetLastWriteTimeUtc(f)).TotalMinutes < 10; } catch { }
+        if (File.Exists(f)) try {
+            DateTime w = File.GetLastWriteTimeUtc(f);
+            if (w != stateStamp) {
+                var o = Obj(Json.DeserializeObject(ReadText(f))); if (o == null) return; stateStamp = w; haveState = true;
+                Limits(Get(o, "rows"), When(Get(o, "usageAt")));
+                soon = List(Get(o, "next")).Select(x => new Soon { At = When(Get(Obj(x), "t")), Name = Clean(S(Get(Obj(x), "name")), 80) }).Where(x => x.At > DateTime.MinValue).OrderBy(x => x.At).ToList();
+                renew = When(Get(o, "renew")); var d = Obj(Get(o, "duet")); duetTotal = d == null ? 0 : N(Get(d, "total")); if (d != null) { duetUsed = N(Get(d, "used")); duetAt = When(Get(d, "at")); duetReset = When(Get(d, "reset")); }
+                boardJobs = List(Get(o, "jobs")).Select(x => { var j = Obj(x); return new Job { Id = S(Get(j, "id")), Title = Clean(S(Get(j, "title")), 80), Step = Clean(S(Get(j, "step")), 120), Source = S(Get(j, "source")), Status = S(Get(j, "status")), Start = When(Get(j, "start")), Done = (int)N(Get(j, "done")), Total = (int)N(Get(j, "total")), Auto = Get(j, "auto") is bool && (bool)Get(j, "auto") }; }).ToList();
+                boardPast = List(Get(o, "past")).Select(x => { var j = Obj(x); return new Past { Title = Clean(S(Get(j, "title")), 80), Source = S(Get(j, "source")), End = When(Get(j, "end")), Took = TimeSpan.FromMilliseconds(Math.Max(0, N(Get(j, "took")))), Ok = !(Get(j, "ok") is bool) || (bool)Get(j, "ok") }; }).ToList();
+            }
+        } catch { }
+        f = Path.Combine(Shared, "usage.json");
+        if (File.Exists(f)) try { DateTime w = File.GetLastWriteTimeUtc(f); if (w != usageStamp) { usageStamp = w; var o = Obj(Json.DeserializeObject(ReadText(f))); if (o != null) Limits(Get(o, "rows"), When(Get(o, "usageAt"))); } } catch { }
+    }
+    static void Limits(object rows, DateTime at) { var l = List(rows).Select(x => new Limit { Key = S(Get(Obj(x), "k")), Pct = Math.Max(0, Math.Min(100, N(Get(Obj(x), "pct")))), Reset = When(Get(Obj(x), "reset")) }).Where(x => x.Key != "").ToList(); Take(l, at); }
+    static void Take(List<Limit> l, DateTime at) {
+        lock (Lock) {
+            if (l.Count == 0 || at <= limitsAt) return; var a = limits.FirstOrDefault(x => x.Key == "five"); var b = l.FirstOrDefault(x => x.Key == "five");
+            // the five-hour figure rose while nothing known was running: some chat or cloud session is at work
+            if (a != null && b != null && b.Pct > a.Pct && Math.Abs((a.Reset - b.Reset).TotalMinutes) < 10 && (at - limitsAt).TotalMinutes < 20 && seenJob < limitsAt) {
+                pulse = new Job { Id = "pulse", Title = "Claude 正在工作", Step = "五小時用量從 " + Math.Round(a.Pct) + "% 升到 " + Math.Round(b.Pct) + "%，這項工作沒有回報內容", Start = pulse != null && (at - pulseAt).TotalMinutes < 6 ? pulse.Start : limitsAt }; pulseAt = at;
+            }
+            limits = l; limitsAt = at;
+        }
+    }
+    static void AskUsage(bool now) {
+        if (asking || (DateTime.Now - triedUsage).TotalSeconds < (now ? 5 : 60) || !now && (DateTime.Now - limitsAt).TotalSeconds < 90) return; asking = true; triedUsage = DateTime.Now;
+        var t = new Thread(delegate() {
+            string note = "讀不到用量";
+            try {
+                string exe = Path.Combine(Home, Path.Combine(".local", Path.Combine("bin", Windows ? "claude.exe" : "claude")));
+                var i = new ProcessStartInfo(File.Exists(exe) ? exe : "claude", "-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --strict-mcp-config --setting-sources \"\"");
+                i.UseShellExecute = false; i.CreateNoWindow = true; i.RedirectStandardInput = i.RedirectStandardOutput = i.RedirectStandardError = true; i.StandardOutputEncoding = Encoding.UTF8; i.WorkingDirectory = Path.GetTempPath();
+                using (var p = Process.Start(i)) {
+                    p.ErrorDataReceived += delegate { }; p.BeginErrorReadLine(); var read = p.StandardOutput.ReadToEndAsync();
+                    p.StandardInput.Write("{\"type\":\"control_request\",\"request_id\":\"u1\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n"); p.StandardInput.Close();
+                    if (!read.Wait(45000)) { try { p.Kill(); } catch { } }
+                    else foreach (string line in read.Result.Split('\n')) if (line.Contains("\"control_response\"")) {
+                        var q = Obj(Get(Obj(Get(Obj(Get(Obj(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.DeserializeObject(line)), "response")), "response")), "rate_limits")); if (q == null) { note = "Claude Code 還沒登入"; continue; }
+                        var l = new List<Limit>(); Action<string, object> add = delegate(string k, object w) { var d = Obj(w); if (d != null && Get(d, "utilization") != null) l.Add(new Limit { Key = k, Pct = Math.Max(0, Math.Min(100, N(Get(d, "utilization")))), Reset = When(Get(d, "resets_at")) }); };
+                        add("five", Get(q, "five_hour")); add("week", Get(q, "seven_day")); foreach (object m in List(Get(q, "model_scoped"))) add("week:" + Clean(S(Get(Obj(m), "display_name")), 20), m);
+                        if (l.Count > 0) { Take(l, DateTime.Now); note = ""; }
+                    }
+                }
+            } catch (System.ComponentModel.Win32Exception) { note = "找不到 Claude Code"; } catch { }
+            usageNote = note; asking = false; Wake.Set();
+        }); t.IsBackground = true; t.Start();
+    }
+
+    // ---------- Claude Code on this computer ----------
+    static readonly Dictionary<string, Log> hot = new Dictionary<string, Log>(); static DateTime scanned = DateTime.MinValue;
+    static readonly Dictionary<string, string> Tool = new Dictionary<string, string> { { "Bash", "執行指令" }, { "PowerShell", "執行指令" }, { "Edit", "修改檔案" }, { "Write", "寫檔案" }, { "MultiEdit", "修改檔案" }, { "NotebookEdit", "修改筆記本" }, { "Read", "讀檔案" }, { "Grep", "搜尋程式碼" }, { "Glob", "找檔案" }, { "WebFetch", "讀網頁" }, { "WebSearch", "上網查資料" }, { "Task", "交給子代理" }, { "Agent", "交給子代理" } };
+    static void ReadCode() {
+        DateTime n = DateTime.UtcNow;
+        if ((n - scanned).TotalSeconds > 20) { scanned = n; try { if (Directory.Exists(Projects)) foreach (string d in Directory.GetDirectories(Projects)) foreach (string f in Directory.GetFiles(d, "*.jsonl")) if (!hot.ContainsKey(f) && (n - File.GetLastWriteTimeUtc(f)).TotalMinutes < 60) hot[f] = new Log(); } catch { } }
+        var jobs = new List<Job>(); var past = new List<Past>();
+        foreach (string f in hot.Keys.ToList()) {
+            try {
+                DateTime w = File.GetLastWriteTimeUtc(f); double age = (n - w).TotalSeconds; if (age > 3600) { hot.Remove(f); continue; }
+                var h = hot[f]; if (w.Ticks != h.Stamp) { bool was = h.Stamp > 0 && !h.Over; h.Stamp = w.Ticks; Parse(f, h); if (was && h.Over) Party(true); }
+                string title = h.Title != "" ? h.Title : h.Cwd != "" ? Clean(h.Cwd.Split('/', '\\').Last(), 60) : "Claude Code";
+                if (!h.Over && age < (h.Busy ? 1800 : 180)) jobs.Add(new Job { Id = f, Title = title, Step = h.Step, Source = "code", Start = h.Start > DateTime.MinValue ? h.Start : File.GetCreationTime(f) });
+                else past.Add(new Past { Title = title, Source = "code", End = w.ToLocalTime(), Took = h.Start > DateTime.MinValue ? w.ToLocalTime() - h.Start : TimeSpan.Zero, Ok = true });
+            } catch { }
+        }
+        codeJobs = jobs; codePast = past;
+    }
+    static void Parse(string file, Log h) {
+        string[] lines;
+        using (var s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { long size = Math.Min(s.Length, 512 * 1024); s.Seek(-size, SeekOrigin.End); using (var r = new StreamReader(s, Encoding.UTF8)) lines = r.ReadToEnd().Split('\n'); }
+        string step = "", title = ""; bool over = false, busy = false, asked = false; DateTime start = DateTime.MinValue;
+        for (int i = lines.Length - 1; i >= 0 && !(step != "" && asked); i--) {
+            if (!lines[i].Contains("\"type\"")) continue; IDictionary<string, object> o; try { o = Obj(Json.DeserializeObject(lines[i])); } catch { continue; } if (o == null) continue;
+            if (S(Get(o, "cwd")) != "") h.Cwd = S(Get(o, "cwd")); string type = S(Get(o, "type")); if (Get(o, "isSidechain") is bool && (bool)Get(o, "isSidechain")) continue;
+            var m = Obj(Get(o, "message")); object c = Get(m, "content");
+            if (type == "assistant" && step == "") {
+                var t = List(c).Select(Obj).LastOrDefault(x => S(Get(x, "type")) == "tool_use");
+                if (t != null) {
+                    string id = S(Get(t, "id")), name = S(Get(t, "name")), say; busy = true; for (int k = i + 1; k < lines.Length && busy; k++) if (lines[k].Contains("\"tool_result\"") && lines[k].Contains(id)) busy = false;
+                    var input = Obj(Get(t, "input")); string d = S(Get(input, "description")), p = S(Get(input, "file_path")).Split('/', '\\').Last();
+                    step = Clean((Tool.TryGetValue(name, out say) ? say : "使用 " + name) + (d != "" ? "：" + d : p != "" ? "：" + p : ""), 120);
+                } else { step = "整理回覆"; over = S(Get(m, "stop_reason")) == "end_turn"; }
+            }
+            if (type == "user" && !(Get(o, "isMeta") is bool && (bool)Get(o, "isMeta"))) {
+                string t = c is string ? (string)c : S(Get(List(c).Select(Obj).FirstOrDefault(x => S(Get(x, "type")) == "text"), "text")); if (t.Trim() == "" || t.TrimStart().StartsWith("<")) continue;
+                asked = true; title = Clean(t.Trim().Split('\n')[0], 60); start = When(Get(o, "timestamp")); if (step == "") step = "思考中";
+            }
+        }
+        if (title != "") h.Title = title; if (start > DateTime.MinValue) h.Start = start; h.Step = step; h.Over = over; h.Busy = busy;
+    }
+
+    // ---------- programs ----------
+    static readonly Dictionary<int, Proc> last = new Dictionary<int, Proc>(); static DateTime procAt = DateTime.MinValue;
+    static void ReadProcs() {
+        DateTime n = DateTime.UtcNow; double gap = (n - procAt).TotalSeconds; if (gap < 1.8) return; procAt = n; var now = new List<Proc>();
+        foreach (string name in new[] { "claude", "ClaudeBoardTray", "claudetop" }) foreach (var p in Process.GetProcessesByName(name)) using (p) try {
+            Proc q; bool known = last.TryGetValue(p.Id, out q); TimeSpan used = p.TotalProcessorTime;
+            if (!known) { string kind = name == "claudetop" ? "claudetop" : name == "ClaudeBoardTray" ? "狀態板常駐程式" : "Claude"; if (name == "claude") try { string f = p.MainModule.FileName; kind = f.IndexOf("WindowsApps", StringComparison.OrdinalIgnoreCase) >= 0 || f.IndexOf("AnthropicClaude", StringComparison.OrdinalIgnoreCase) >= 0 ? "Claude 桌面版" : "Claude Code"; } catch { } q = new Proc { Pid = p.Id, Kind = kind, Start = p.StartTime }; }
+            else q.Cpu = Math.Max(0, (used - q.Used).TotalSeconds / gap / Environment.ProcessorCount * 100);
+            q.Used = used; q.Mem = p.WorkingSet64; now.Add(q);
+        } catch { }
+        last.Clear(); foreach (var q in now) last[q.Pid] = q; procs = now.OrderByDescending(x => x.Cpu).ThenByDescending(x => x.Mem).ToList();
+    }
+
+    // ---------- put together ----------
+    static void Party(bool ok) { partyOk = ok; partyUntil = DateTime.Now.AddSeconds(4); }
+    static List<Job> Jobs() {
+        var l = new List<Job>(codeJobs); if (boardOpen || (DateTime.UtcNow - stateStamp).TotalMinutes < 10) l.AddRange(boardJobs);
+        if (l.Count > 0) seenJob = DateTime.Now; else if (pulse != null && (DateTime.Now - pulseAt).TotalMinutes < 6) l.Add(pulse);
+        return l.OrderBy(j => j.Status == "waiting" ? 0 : j.Auto ? 2 : 1).ThenByDescending(j => j.Start).ToList();
+    }
+    static List<Past> Pasts() { var l = boardPast.Concat(codePast).OrderByDescending(p => p.End).ToList(); string k = boardPast.Count == 0 ? "" : boardPast.Max(p => p.End).Ticks.ToString(); if (newest != null && k != newest && k != "") { var p = boardPast.OrderByDescending(x => x.End).First(); if ((DateTime.Now - p.End).TotalMinutes < 5) Party(p.Ok); } newest = k; return l; }
+    static void ReadAll() { ReadBoard(); ReadCode(); ReadProcs(); AskUsage(false); }
+    static Limit Of(string k) { lock (Lock) { var x = limits.FirstOrDefault(l => l.Key == k); return x == null ? null : x.Reset > DateTime.MinValue && x.Reset < DateTime.Now ? new Limit { Key = k } : x; } }
+
+    static string Clock(DateTime t) { int d = (t.Date - DateTime.Now.Date).Days; return (d == 0 ? "" : d == 1 ? "明天 " : d == -1 ? "昨天 " : t.Month + "/" + t.Day + " ") + t.ToString("HH:mm"); }
+    static string Span(TimeSpan d) { if (d < TimeSpan.Zero) d = TimeSpan.Zero; return d.TotalSeconds < 60 ? (int)d.TotalSeconds + " 秒" : d.TotalMinutes < 60 ? (int)d.TotalMinutes + " 分" : d.TotalHours < 24 ? (int)d.TotalHours + " 小時" + (d.Minutes > 0 ? " " + d.Minutes + " 分" : "") : (int)d.TotalDays + " 天" + (d.Hours > 0 ? " " + d.Hours + " 小時" : ""); }
+    static string Run(DateTime from) { var d = DateTime.Now - from; if (d < TimeSpan.Zero) d = TimeSpan.Zero; return d.TotalHours >= 1 ? (int)d.TotalHours + ":" + d.Minutes.ToString("00") + ":" + d.Seconds.ToString("00") : d.Minutes + ":" + d.Seconds.ToString("00"); }
+    static string Src(string s) { return s == "duet" ? "Duet" : s == "code" ? "Code" : "對話"; }
+
+    static void Once() {
+        ReadBoard(); ReadCode(); AskUsage(true); for (int i = 0; i < 100 && asking; i++) Thread.Sleep(100); var jobs = Jobs(); var o = new StringBuilder();
+        foreach (var k in new[] { "five", "week" }) { var l = Of(k); o.AppendLine((k == "five" ? "五小時  " : "每週    ") + (l == null ? "還沒讀到" : Math.Round(l.Pct) + "%" + (l.Reset > DateTime.MinValue ? "，" + Span(l.Reset - DateTime.Now) + "後重置" : ""))); }
+        if (duetTotal > 0 && duetReset > DateTime.Now) o.AppendLine("Duet    US$" + duetUsed.ToString("0.00") + " / " + duetTotal.ToString("0") + "，截至 " + Clock(duetAt));
+        o.AppendLine(jobs.Count == 0 ? "現在沒有工作在跑" : "進行中 " + jobs.Count + " 件"); foreach (var j in jobs) o.AppendLine("  [" + Src(j.Source) + "] " + Run(j.Start) + "  " + j.Title + (j.Step != "" ? "，" + (j.Status == "waiting" ? "在等你：" : "") + j.Step : ""));
+        foreach (var s in soon.Where(x => x.At > DateTime.Now).Take(3)) o.AppendLine("接下來  " + Clock(s.At) + "  " + s.Name); Console.Write(o.ToString());
+    }
+
+    // ---------- drawing ----------
+    const string Off = "\x1b[0m", Bold = "\x1b[1m", Mut = "\x1b[38;2;139;131;120m", Orange = "\x1b[38;2;224;126;92m", Bad = "\x1b[38;2;226;84;66m", Good = "\x1b[38;2;106;160;104m", OnO = "\x1b[48;2;217;119;87m\x1b[38;2;29;18;13m", OnW = "\x1b[48;2;255;198;92m\x1b[38;2;29;18;13m", OnQ = "\x1b[48;2;74;68;62m\x1b[38;2;243;240;232m";
+    static readonly AutoResetEvent Wake = new AutoResetEvent(false); static readonly Queue<ConsoleKeyInfo> keys = new Queue<ConsoleKeyInfo>();
+    static int view, scroll, rowsMax; static bool pet = true, wide;
+    static int Wide(char c) { return c >= 0x1100 && (c <= 0x115f || c >= 0x2e80 && c <= 0xa4cf || c >= 0xac00 && c <= 0xd7a3 || c >= 0xf900 && c <= 0xfaff || c >= 0xfe30 && c <= 0xfe6f || c >= 0xff00 && c <= 0xff60 || c >= 0xffe0 && c <= 0xffe6) ? 2 : 1; }   // each half of a surrogate pair counts one
+    static int Width(string t) { int n = 0; foreach (char c in t) n += Wide(c); return n; }
+    static string Fit(string t, int w) { if (w <= 0) return ""; if (Width(t) <= w) return t; var b = new StringBuilder(); int n = 0; foreach (char c in t) { int k = Wide(c); if (n + k > w - 1) break; b.Append(c); n += k; } if (b.Length > 0 && char.IsHighSurrogate(b[b.Length - 1])) b.Length--; return b + "…"; }
+    // one screen row, written at absolute columns so that a character of unexpected width cannot push the rest aside
+    class Row {
+        readonly StringBuilder b = new StringBuilder(); readonly string bg;
+        public Row(string back) { bg = back; b.Append(bg == "" ? Off : bg); }
+        public Row Put(int col, string style, string text, int max) { b.Append("\x1b[").Append(col + 1).Append('G').Append(style).Append(Fit(text, max)).Append(Off).Append(bg); return this; }
+        public Row Raw(int col, string s) { b.Append("\x1b[").Append(col + 1).Append('G').Append(s).Append(Off).Append(bg); return this; }
+        public override string ToString() { return b.ToString(); }
+        public string End() { return Off + bg + "\x1b[2K"; }
+    }
+    static string Meter(double share, int w, bool high, bool thin) { int n = (int)Math.Round(Math.Max(0, Math.Min(1, share)) * w); if (share > 0 && n == 0) n = 1; char c = thin ? '\u2584' : ' '; string set = thin ? "\x1b[38;2;" : "\x1b[48;2;"; return set + (high ? "226;84;66m" : "217;119;87m") + new string(c, n) + set + "92;85;77m" + new string(c, w - n) + Off; }
+
+    static string Mood(List<Job> jobs) {
+        if (jobs.Any(j => j.Status == "waiting")) return "wait"; if (DateTime.Now < partyUntil) return partyOk ? "done" : "fail";
+        if (jobs.Count == 0) return DateTime.Now.TimeOfDay.TotalSeconds % 22 > 14 ? "doze" : "idle"; var t = jobs[0]; return t.Auto || "查搜找讀看檢測驗".IndexOfAny(t.Step.ToCharArray()) >= 0 ? "look" : "type";
+    }
+    static string[] Owl(string mood) {                                  // half blocks: one character is two pixels, one above the other
+        var all = (wide ? FramesWide : Frames)[mood]; int wid = wide ? WidWide : Wid; double t = DateTime.Now.TimeOfDay.TotalSeconds; string px = all[(int)(t * (mood == "idle" || mood == "doze" ? .8 : mood == "look" ? 1.6 : 2.5)) % all.Length]; var r = new string[Size / 2];
+        for (int y = 0; y < Size; y += 2) {
+            var b = new StringBuilder(); string now = ""; int skip = 0;
+            for (int x = 0; x < wid; x++) {
+                char a = px[y * wid + x], c = px[(y + 1) * wid + x]; string s; char g;
+                if (a == '.' && c == '.') { skip++; continue; }
+                if (skip > 0) { b.Append(Off).Append("\x1b[").Append(skip).Append('C'); skip = 0; now = ""; }
+                if (a == '.') { s = "\x1b[49;" + Fg[c]; g = '\u2584'; } else if (c == '.') { s = "\x1b[49;" + Fg[a]; g = '\u2580'; } else { s = "\x1b[" + Fg[a].TrimEnd('m') + ";4" + Fg[c].Substring(1); g = '\u2580'; }
+                if (s != now) { b.Append(s); now = s; } b.Append(g);
+            }
+            r[y / 2] = b + Off;
+        }
+        return r;
+    }
+
+    static List<Row> Draw(int W, int H) {
+        var rows = new List<Row>(); var jobs = Jobs(); var past = Pasts(); bool wait = jobs.Any(j => j.Status == "waiting"); DateTime n = DateTime.Now;
+        string top = wait ? OnW : jobs.Count > 0 ? OnO : OnQ; var r = new Row(top); r.Put(1, Bold, "Claude 狀態板", W - 2); r.Put(16, "", wait ? "有工作在等你" : jobs.Count > 0 ? "進行中 " + jobs.Count + " 件" : "閒置中", W - 28); if (W > 40) r.Put(W - 9, "", n.ToString("HH:mm:ss"), 8); rows.Add(r);
+        int wid = wide ? WidWide : Wid; bool art = pet && W >= wid + 46 && H >= 25; int left = art ? wid + 4 : 2, bar = Math.Max(8, Math.Min(38, W - left - 44)); var head = new List<Row>(); Func<Row> line = delegate { var x = new Row(""); head.Add(x); return x; };
+        if (art) line();
+        Action<string, Limit, string> meter = delegate(string name, Limit l, string none) {
+            var x = line(); x.Put(left, "", name, 7); x.Raw(left + 8, Meter(l == null ? 0 : l.Pct / 100, bar, l != null && l.Pct >= 85, !art)); x.Put(left + 9 + bar, Bold + (l != null && l.Pct >= 85 ? Bad : ""), l == null ? "—" : Math.Round(l.Pct) + "%", 5);
+            x.Put(left + 15 + bar, Mut, l == null ? none : l.Reset > DateTime.MinValue ? Span(l.Reset - n) + "後重置" : "還沒開始計時", W - left - 16 - bar); if (art) line();
+        };
+        meter("五小時", Of("five"), usageNote == "" ? "讀取中" : usageNote); meter("每週", Of("week"), "");
+        List<Limit> more; lock (Lock) more = limits.Where(l => l.Key.StartsWith("week:") && l.Pct > 0).ToList(); foreach (var l in more.Take(art ? 1 : 2)) meter(l.Key.Substring(5), l, "");
+        if (duetTotal > 0 && duetReset > n) { var x = line(); x.Put(left, "", "Duet", 7); x.Raw(left + 8, Meter(duetUsed / duetTotal, bar, duetUsed / duetTotal >= .85, !art)); x.Put(left + 9 + bar, Bold, "US$" + duetUsed.ToString("0.00") + " / " + duetTotal.ToString("0"), 18); x.Put(left + 27 + bar, Mut, "截至 " + Clock(duetAt), W - left - 28 - bar); if (art) line(); }
+        { var x = line(); x.Put(left, "", "程式", 7); x.Put(left + 8, "", procs.Count + " 個", 8); x.Put(left + 17, "", "CPU " + procs.Sum(p => p.Cpu).ToString("0.0") + "%", 11); x.Put(left + 29, "", "記憶體 " + Size2(procs.Sum(p => p.Mem)), 20); if (art) line(); }
+        if (renew > n) { var x = line(); x.Put(left, "", "Pro", 7); x.Put(left + 8, "", renew.Month + "/" + renew.Day + " 續約", 14); x.Put(left + 23, Mut, "還有 " + (renew.Date - n.Date).Days + " 天", 14); }
+        if (art) { while (head.Count < Size / 2) head.Add(new Row("")); var s = Owl(Mood(jobs)); for (int i = 0; i < s.Length; i++) head[i].Raw(1, s[i]); }
+        rows.AddRange(head);
+
+        int space = H - rows.Count - 2; var body = new List<Row>(); r = new Row(OnO); int c2 = 9, c3 = 19, c4 = c3 + Math.Max(14, (W - c3 - 2) * 2 / 5);
+        if (view == 0) {
+            r.Put(1, Bold, "來源", 7).Put(c2, Bold, "已執行", 9).Put(c3, Bold, "工作", c4 - c3 - 2).Put(c4, Bold, "目前步驟", W - c4 - 1);
+            foreach (var j in jobs) body.Add(new Row("").Put(1, Orange, Src(j.Source), 7).Put(c2, "", Run(j.Start), 9).Put(c3, Bold, j.Title, c4 - c3 - 2).Put(c4, j.Status == "waiting" ? Bold + Orange : "", (j.Status == "waiting" ? "在等你：" : "") + (j.Total > 0 ? j.Done + "/" + j.Total + "  " : "") + j.Step, W - c4 - 1));
+            if (jobs.Count == 0) body.Add(new Row("").Put(1, Mut, "現在沒有工作在跑", W - 2));
+            if (!boardOpen) body.Add(new Row("").Put(1, Mut, haveState ? "狀態板視窗沒開，對話和 Duet 的工作看不到最新狀態" : "還沒有狀態板的資料，只看得到這台電腦的 Claude Code", W - 2));
+            var next = soon.Where(x => x.At > n).Take(3).ToList(); if (next.Count > 0) { body.Add(new Row("")); body.Add(new Row("").Put(1, Bold + Orange, "接下來", 10)); foreach (var x in next) body.Add(new Row("").Put(1, "", Clock(x.At), 13).Put(c3, "", x.Name, c4 - c3 - 2).Put(c4, Mut, Span(x.At - n) + "後", W - c4 - 1)); }
+            if (past.Count > 0) { body.Add(new Row("")); body.Add(new Row("").Put(1, Bold + Orange, "剛完成", 10)); foreach (var x in past.Take(8)) body.Add(new Row("").Put(1, "", Clock(x.End), 13).Put(c3, "", x.Title, c4 - c3 - 2).Put(c4, x.Ok ? Good : Bad, x.Ok ? "完成" : "失敗", 6).Put(c4 + 6, Mut, Src(x.Source) + (x.Took.TotalSeconds >= 1 ? "，花了 " + Span(x.Took) : ""), W - c4 - 7)); }
+        } else if (view == 1) {
+            r.Put(1, Bold, "時間", 13).Put(c3, Bold, "排程", c4 - c3 - 2).Put(c4, Bold, "還有多久", W - c4 - 1);
+            foreach (var x in soon.Where(q => q.At > n)) body.Add(new Row("").Put(1, "", Clock(x.At), 15).Put(c3, "", x.Name, c4 - c3 - 2).Put(c4, Mut, Span(x.At - n) + "後", W - c4 - 1)); if (body.Count == 0) body.Add(new Row("").Put(1, Mut, "沒有排程資料，打開狀態板一次就會有", W - 2));
+        } else {
+            r.Put(1, Bold, "PID", 8).Put(10, Bold, "CPU", 7).Put(18, Bold, "記憶體", 9).Put(29, Bold, "已開", 13).Put(43, Bold, "程式", W - 44);
+            foreach (var p in procs) body.Add(new Row("").Put(1, "", p.Pid.ToString(), 8).Put(10, p.Cpu >= 1 ? Bold : "", p.Cpu.ToString("0.0") + "%", 7).Put(18, "", Size2(p.Mem), 9).Put(29, Mut, Span(n - p.Start), 13).Put(43, "", p.Kind, W - 44)); if (body.Count == 0) body.Add(new Row("").Put(1, Mut, "這台電腦上沒有 Claude 程式在執行", W - 2));
+        }
+        rowsMax = Math.Max(0, body.Count - space); scroll = Math.Max(0, Math.Min(scroll, rowsMax)); rows.Add(r); rows.AddRange(body.Skip(scroll).Take(space)); while (rows.Count < H - 1) rows.Add(new Row(""));
+        r = new Row(""); int at = 0; Action<string, string, bool> key = delegate(string k, string t, bool on) { int w = Width(k) + Width(t) + 3; if (at + w > W) return; r.Put(at, Bold, k, 5); r.Put(at + Width(k) + (k.Length > 1 ? 1 : 0), on ? OnO + Bold : OnQ, " " + t + " ", w); at += w + 1; };
+        key("1", "工作", view == 0); key("2", "排程", view == 1); key("3", "程式", view == 2); key("↑↓", rowsMax > 0 ? "捲動 " + scroll + "/" + rowsMax : "捲動", false); key("r", asking ? "更新中" : "更新", false); key("s", "貓頭鷹", false); if (pet) key("w", "胖瘦", false); key("q", "離開", false); if (!OnPath() && Windows && at + 30 < W) r.Put(at + 1, Mut, "用 --add-path 可以在任何地方打 claudetop", W - at - 2);
+        rows.Add(r); return rows;
+    }
+    static string Size2(long b) { return b >= 1L << 30 ? (b / 1073741824.0).ToString("0.0") + " GB" : b / 1048576 + " MB"; }
+
+    static int Run() {
+        if (Windows) { uint m; IntPtr h = GetStdHandle(-11); if (GetConsoleMode(h, out m) && !SetConsoleMode(h, m | 5)) { Console.WriteLine("這個終端機太舊，畫不出來。請用 Windows Terminal，或試 claudetop --once。"); return 1; } }
+        var o = Console.OpenStandardOutput(); Action<string> send = delegate(string s) { var q = Encoding.UTF8.GetBytes(s); o.Write(q, 0, q.Length); o.Flush(); };
+        try { Console.TreatControlCAsInput = true; } catch { }
+        send("\x1b[?1049h\x1b[?25l\x1b[2J");
+        try {
+            var reader = new Thread(delegate() { try { while (true) { var k = Console.ReadKey(true); lock (keys) keys.Enqueue(k); Wake.Set(); } } catch { } }); reader.IsBackground = true; reader.Start();
+            string[] shown = new string[0]; int w0 = 0, h0 = 0; DateTime read = DateTime.MinValue;
+            while (true) {
+                while (true) {
+                    ConsoleKeyInfo k; lock (keys) { if (keys.Count == 0) break; k = keys.Dequeue(); } char c = char.ToLower(k.KeyChar);
+                    if (c == 'q' || k.Key == ConsoleKey.Escape || k.Key == ConsoleKey.F10 || k.Key == ConsoleKey.C && (k.Modifiers & ConsoleModifiers.Control) != 0 || k.KeyChar == '\x3') return 0;
+                    if (c >= '1' && c <= '3') { view = c - '1'; scroll = 0; } else if (k.Key == ConsoleKey.Tab) { view = (view + 1) % 3; scroll = 0; } else if (c == 's') { pet = !pet; Keep(); } else if (c == 'w') { wide = !wide; Keep(); } else if (c == 'r') { AskUsage(true); scanned = DateTime.MinValue; read = DateTime.MinValue; }
+                    else if (k.Key == ConsoleKey.UpArrow || c == 'k') scroll--; else if (k.Key == ConsoleKey.DownArrow || c == 'j') scroll++; else if (k.Key == ConsoleKey.PageUp) scroll -= 10; else if (k.Key == ConsoleKey.PageDown) scroll += 10; else if (k.Key == ConsoleKey.Home) scroll = 0; else if (k.Key == ConsoleKey.End) scroll = rowsMax;
+                }
+                if ((DateTime.Now - read).TotalSeconds >= 1.9) { read = DateTime.Now; ReadAll(); }
+                int W = 80, H = 24; try { W = Math.Max(20, Console.WindowWidth); H = Math.Max(8, Console.WindowHeight); } catch { }
+                var rows = Draw(W, H); var b = new StringBuilder("\x1b[?2026h"); if (W != w0 || H != h0) { b.Append(Off + "\x1b[2J"); shown = new string[H]; w0 = W; h0 = H; }
+                bool any = false; for (int i = 0; i < H && i < rows.Count; i++) { string s = rows[i].ToString(); if (s == shown[i]) continue; shown[i] = s; any = true; b.Append("\x1b[").Append(i + 1).Append(";1H").Append(rows[i].End()).Append(s); }
+                if (any) send(b.Append(Off + "\x1b[?2026l").ToString());
+                Wake.WaitOne(Mood(Jobs()) == "idle" || !pet || H < 25 ? 1000 : 400);
+            }
+        } finally { send(Off + "\x1b[?25h\x1b[?1049l"); }
+    }
+
+    // ---------- the owl, 28 pixels high and 28 or 36 wide, packed: a capital letter repeats the next pixel (B = 2 … Z = 26) ----------
+    const int Wid = 28, WidWide = 36, Size = 28;
+    static readonly Dictionary<char, string> Fg = new Dictionary<char, string> { { '0', "38;2;74;49;41m" }, { '1', "38;2;246;228;205m" }, { '2', "38;2;255;250;241m" }, { '3', "38;2;255;255;255m" }, { '4', "38;2;201;155;120m" }, { '5', "38;2;240;166;60m" }, { '6', "38;2;220;191;156m" }, { '7', "38;2;42;26;20m" }, { '8', "38;2;229;147;111m" }, { '9', "38;2;255;198;92m" }, { 'a', "38;2;58;44;40m" }, { 'b', "38;2;107;81;72m" }, { 'c', "38;2;232;132;95m" }, { 'd', "38;2;143;199;232m" } };
+    static string Unpack(string s) { var b = new StringBuilder(); for (int i = 0; i < s.Length; i++) if (s[i] >= 'A' && s[i] <= 'Z') { b.Append(s[i + 1], s[i] - '@'); i++; } else b.Append(s[i]); return b.ToString(); }
+    static readonly Dictionary<string, string[]> Frames = new Dictionary<string, string[]> {
+        { "idle", new[] { Unpack("Z.Z.J.B2M.B2J.2B02J.B2B02I.2010B2G.2B0C8I.20B1B0G20B108J.20C1C0B1C0C1C8I.20N102J.20N102K.20M102J.20N102J.2010C10C10C10102I.2C1C0E1C0B102H.20G1050F102H.20G1050F102H.2D0B1C20B2C1C02H.20B401H2B10402H.20B401I21C402G.20B402626C26261C402G.20B40B26E26210B42H.20401J210402I.2B01D2626C21C02I.2B0B1D26D21B02K.B20B1F2B1B02N.2B0B5B05C0B2P.B2B5B2C52T.B2B.C2Z.L."), Unpack("Z.Z.J.B2M.2D8G.2B0B2I.B2B028H.201B02B.B2C.2D08I.20B1B0B2B0C20B10D8G.20C1C0B1C0C102J.20N102J.20N102K.20M102J.20N102J.2010C10C10C10102I.2C1C0E1C0B102H.20G1050F102H.20G1050F102H.2D0B1C20B2C1C02H.20B401H2B10402H.20B401I21C402G.20B402626C26261C402G.20B40B26E26210B42H.20401J210402I.2B01D2626C21C02I.2B0B1D26D21B02K.B20B1F2B1B02N.2B0B5B05C0B2P.B2B5B2C52T.B2B.C2Z.L."), Unpack("W.D8Z.8Z.8I.C2K.C2D8F.2C02H.B2C02I.201B0H2B0102J.20C1H0C102J.20N102J.20N102K.2N102J.20N102J.2010C10C10C1B02J.20B1C0E1C0B102H.20G1050F102H.20G1050F102H.2C0C1C20B2C1C02H.20B401H2B10402H.20B401I21C402G.20B402626C26261C402G.20B40B26E26210B42H.20401J210402I.2B01D2626C210402I.2B0B1D26D21B02K.B20B1G21B02N.2B0B5B05C0B2P.B2B5B2C52T.B2B.C2Z.L.") } },
+        { "type", new[] { Unpack("Z.Z.J.B2L.C2J.2B0B2I.2C02I.201B02B.C2B.2D02I.20B1B0B2C0B20B102J.20D10D1B0C102J.20N102J.201E0C1F02K.20E3010E302J.2B0E3010E302J.2B03B7B30103B7B3B02H.20103C730103C73B02H.20103C730103C73B02H.2I05H02H.2B040B1B2050B2B10402H.20C40D20C210B402H.2B0B40I20B402H.2B0N7402H.2017MaB02I.207MaB02I.207EaCcEa02K.27EacacEa72J.B27EaCcEaB2I.2R72H.27Pb72I.R2Z.G."), Unpack("Z.Z.J.B2L.C2J.2B0B2I.2C02I.201B02B.C2B.2D02I.20B1B0B2C0B20B102J.20D10D1B0C102J.20N102J.201E0C1F02K.20E3010E302J.2B0E3010E302J.2B03B7B30103B7B3B02H.20103C730103C73B02H.20103C730103C73B02H.201G05H02H.2B040B1B2050B210B402H.20B401D20C2B0B402H.20B40I20C402H.20B4M7B02H.2B07Ma102I.207Ma102I.207EaCcEa02K.27EacacEa72J.B27EaCcEaB2I.2R72H.27Pb72I.R2Z.G.") } },
+        { "look", new[] { Unpack("Z.Z.K.B2Y.2B02J.D2J.20102H.2D02I.20B10H2B0102J.20C1H0C102J.20H1E7102J.2F0B1B7C3B702J.20E307G372J.20B3B7307B3B7C372I.2B0B3C707B3D7372I.2B0B3C707B3D7372I.2B0E307B3D7372I.201F05B7C3B7B02G.2B040B1B2050F7C02F.20B401D20C2C1B74B02E.20B401I2B10B7B402D.20B402626C2626C10B7B40D.20B40B26E26B2B1F0D.20401K2B10E2E.2B01D2626C2C102I.2B0B1D26D2B102K.B2B01G2B102N.B20B5B05D02Q.2B5B2C5B2S.B2B.C2Z.L."), Unpack("Z.Z.X.B2K.C2J.B2B02I.2C02H.2B0102I.20B10H20C12J.20C1H0C102J.20B1E7G102K.20B7C3B7B1E02K.27G370E30K.27B3B7C370B7C302I.207B3D7370C7B302I.207B3D7370C7B302I.207B3D7370E3B02H.201B7C3B75H02H.2C0F7502C104B02G.2040B1C2B7C2B10C402E.20B401E2B7C210C402E.20B4012626B27626B1B0B402D.20B401B26E262C1B0402E.2B401J2B10C202E.20401D2626C2B102B.2F.2C01E26C2B102K.B2B0B1F2B102N.B2C05B05C02Q.B2B5B2C52T.B2B.C2Z.L.") } },
+        { "wait", new[] { Unpack("Z.Z..B9G.B2L.C2B.B9F.2B0B2H.B2C02.B9F.201B0H2B0B12B.B9F.20C1I0B102J.20N102B.B9F.20N102J.201E0C1F02J.2B0E3010E302C.2F.2B03B7B30103B7B30D202E.2B03C730103C73F02D.20103C730103C73B0B402E.2010E3010E30C402E.2I05F0C402F.20B40B1B2050B2B10B402G.20B401D20D2B1B02H.20B40J2C102H.20B402626C2626C102H.20B40B26E262C102H.20401J2C102I.2B01D2626C2B102K.20B1D26C2B102M.2C01E21B02O.B20B5B0C5B2R.2B5B2B52U.B2B.B2Z.M."), Unpack("Y.B9G.2R.B9F.20B2J.D2B.B9F.2C02H.2D02.B9F.20B10H20B102J.20C1H0C102B.B9F.20N102J.20N102K.2F0C1F02J.2B0E3010E302J.2B03B7B30103B7B302J.2B03C730103C73B0C2F.20103C730103C73B02B0B2D.2010E3010E3B0C4B0D.2I05F0F40D.20B401C2050B2C1D4B02D.20B401D20D2B1C0C2E.20B40J2C102H.20B402626C2626C102H.20401B26E262C102I.2B01J2B102J.2B0B1C2626C2B102K.B20B1C26C21B02N.2C05B05C0B2P.B2B5B0C52T.G2Z.Z.N.") } },
+        { "done", new[] { Unpack("Z.G.2F.cU.2N.2B.dD.9C.20B2J.B202J.2C02H.2D02I.20B10H20B102J.20C1H0C102C.9F.20N102J.20N102K.20M102J.20N102F.E20B1C0E1C010G2F010C10C10C101F020C4B0F1050F10C402.20C4B0E1050E10C4B02B.20C40C1C20B2C10C4B02D.2B040B1H2C1040B2F.2B0C1I2B1B02H.20C12626C2626C102H.20C1B26E262C102I.20B1J2C102I.20B1D2626C2B102K.20B1D26D21B02L.20B1G21B02N.2B0B5B05C0B2P.B2B5B2C52T.B2B.C2Z.L."), Unpack("F.d2F.9E.C2J.2B0B2H.B2B0B2I.201B0H2B0102J.20C1I0B102J.20N102C.cF.20N102G.cB.20N102J.20N102F.B2B.20N102B.B2.2B0C20B1C0E1C0B10B2B0B20B4B0B10C10C10C101C040B2B0C40F1050E10D402.20D40D12050D10D402C.2B0B40B1D20C2B10B4B02E.B2B0C1I2B1C02G.20C1J2C102H.20C12626C2626C102H.20C1B26E262C102I.20B1J2B1B02I.20B1D2626C2B102K.2B01D26C2B102M.2C01D21C02O.C2B5B0C5B2R.2B5B2B52U.B2B.B2Z.Z.Z.Q.") } },
+        { "fail", new[] { Unpack("Z.Z.Z.L.B2M.B2.dH.2B0B2I.B2B0CdG.201B02.D2.B2D0CdG.20B1B02D02B0B102.dH.20C1D01D0B102J.2G0C1F02J.2B0E3010E302J.2B0E3010E302J.2B03B7B30103B7B302J.2B03C730103C73B02H.20103C730103C73B02H.20B1F05F0102H.2C0D120502C1C02H.20B401D20C2B10402H.20B401I210B402G.2C402626C262610B402G.2B401B26E26210B402G.20401J210B402G.20401D2626C2B1B02H.2C0B1D26D2B1B02I.C20B1G21B0B2M.2B0B5B05C0B2P.B2B5B2C52T.B2B.C2Z.L."), Unpack("Z.Z.Z.L.B2M.B2J.2B0B2I.B2B02I.201B02.D2.B2D02dH.20B1B02D02B0B102CdG.20C1D01D0B102CdG.2G0C1F02.dH.2B0E3010E302J.2B0E3010E302J.2B03B7B30103B7B302J.2B03C730103C73B02H.20103C730103C73B02H.20B1F05F0102H.2C0D120502C1C02H.20B401D20C2B10402H.20B401I210B402G.2C402626C262610B402G.2B401B26E26210B402G.20401J210B402G.20401D2626C2B1B02H.2C0B1D26D2B1B02I.C20B1G21B0B2M.2B0B5B05C0B2P.B2B5B2C52T.B2B.C2Z.L."), Unpack("Z.Z.Z.L.B2M.B2J.2B0B2I.B2B02I.201B02.D2.B2D02I.20B1B02D02B0B102J.20C1D01D0B102.dH.2G0C1F02CdG.2B0E3010E302CdG.2B0E3010E302.dH.2B03B7B30103B7B302J.2B03C730103C73B02H.20103C730103C73B02H.20B1F05F0102H.2C0D120502C1C02H.20B401D20C2B10402H.20B401I210B402G.2C402626C262610B402G.2B401B26E26210B402G.20401J210B402G.20401D2626C2B1B02H.2C0B1D26D2B1B02I.C20B1G21B0B2M.2B0B5B05C0B2P.B2B5B2C52T.B2B.C2Z.L.") } },
+        { "doze", new[] { Unpack("Z.Z.J.B2M.B2J.2B02J.B2B02I.2010B2G.2B0C8I.20B1B0G20B108J.20C1C0B1C0C1C8I.20N102J.20N102K.20M102J.20N102J.2010C10C10C10102I.2C1C0E1C0B102H.20G1050F102H.20G1050F102H.2D0B1C20B2C1C02H.20B401H2B10402H.20B401I21C402G.20B402626C26261C402G.20B40B26E26210B42H.20401J210402I.2B01D2626C21C02I.2B0B1D26D21B02K.B20B1F2B1B02N.2B0B5B05C0B2P.B2B5B2C52T.B2B.C2Z.L."), Unpack("Z.Z.J.B2M.2D8G.2B0B2I.B2B028H.201B02B.B2C.2D08I.20B1B0B2B0C20B10D8G.20C1C0B1C0C102J.20N102J.20N102K.20M102J.20N102J.2010C10C10C10102I.2C1C0E1C0B102H.20G1050F102H.20G1050F102H.2D0B1C20B2C1C02H.20B401H2B10402H.20B401I21C402G.20B402626C26261C402G.20B40B26E26210B42H.20401J210402I.2B01D2626C21C02I.2B0B1D26D21B02K.B20B1F2B1B02N.2B0B5B05C0B2P.B2B5B2C52T.B2B.C2Z.L."), Unpack("W.D8Z.8Z.8I.C2K.C2D8F.2C02H.B2C02I.201B0H2B0102J.20C1H0C102J.20N102J.20N102K.2N102J.20N102J.2010C10C10C1B02J.20B1C0E1C0B102H.20G1050F102H.20G1050F102H.2C0C1C20B2C1C02H.20B401H2B10402H.20B401I21C402G.20B402626C26261C402G.20B40B26E26210B42H.20401J210402I.2B01D2626C210402I.2B0B1D26D21B02K.B20B1G21B02N.2B0B5B05C0B2P.B2B5B2C52T.B2B.C2Z.L.") } },
+    }, FramesWide = new Dictionary<string, string[]> {
+        { "idle", new[] { Unpack("Z.Z.Z..C2Q.B2M.2C0B2L.C2B02L.2B01B0B2D.2D.2C0C8M.20C1B0D20D2B0C182M.20D1D0B1D0D1C8M.20R102N.20R102N.2B0Q102N.20R102M.2B010E10C10E10102L.20C1E0E1E0B102L.20I1050H1B02K.20I1050H1B02K.2D0C1D20C2C1E02J.2B0B40B1K210C402J.20C401L210C402J.20C401B2626C2626B20C402J.20C401C26E26C20C402K.20B401M210B402K.2040B1E2626E210402M.2B0C1E26E2B1C02N.B2B0B1I21C0B2Q.B2B0505C05D0B2U.B2C5B2D5B2Y.C2B.D2Z.W."), Unpack("Z.Z.Z..C2Q.2D8J.2C0B2L.C2B028K.2B01B0B2C.B2D.2C0108M.20C1B0C2B0D20D1D8K.20D1D0C1C0D1B02M.20R102N.20R102N.2B0Q102N.20R102M.2B010E10C10E10102L.20C1E0E1E0B102L.20I1050H1B02K.20I1050H1B02K.2D0C1D20C2C1E02J.2B0B40B1K210C402J.20C401L210C402J.20C401B2626C2626B20C402J.20C401C26E26C20C402K.20B401M210B402K.2040B1E2626E210402M.2B0C1E26E2B1C02N.B2B0B1H2B1C0B2Q.B2B0505C05D0B2U.B2C5B2D5B2Y.C2B.D2Z.W."), Unpack("Z.C.D8Z.H.8Z.H.8L.D2N.D2D8I.2D0B2J.B2D02M.20B1B0J2C0B102M.20D1K0C1B02M.20R102N.20R102N.2B0Q102N.20R102N.2010E10C10E10102L.20C1E0E1E0B102L.20I1050H1B02K.20I1050I102K.2D0D1C20C2D1D02J.2B0B40B1J2B10C402J.20C401L210C402J.20C401B2626C2626B20C402J.20C401C26E26C20C402K.20B401M210B402K.2040B1E2626E210402M.2B0B1F26E2B1C02N.B2B0B1I2B1B0B2Q.B2B0505C05D0B2U.B2C5B2D5B2Y.C2B.D2Z.W.") } },
+        { "type", new[] { Unpack("Z.Z.Z..C2P.C2M.2C0B2L.B2C02M.201B0B2B.D2C.2B0B102M.20C1B0B2D0C20D102M.20E1B0E1B0D1B02M.20R102N.2I0C1H02N.2C0E3B01B0E3B02N.2B0G3010G3B02L.2C0B3B7373010B3B7373B02L.2010B3D73010B3D73B02L.201B03D7B01B03D7D02K.2K05K02K.2B04B0B1C2050C2B1B04B02J.2B0C4B0E20E210C402K.2B0C40K2B0C402K.2B0R74B02K.2017Pa74B02K.2B07Pa7B02M.207GaCcFa702O.27GacacFaB72N.B27GaCcFa7C2L.2W72K.27Ub72L.W2Z.P."), Unpack("Z.Z.Z..C2P.C2M.2C0B2L.B2C02M.201B0B2B.D2C.2B0B102M.20C1B0B2D0C20D102M.20E1B0E1B0D1B02M.20R102N.2I0C1H02N.2C0E3B01B0E3B02N.2B0G3010G3B02L.2C0B3B7373010B3B7373B02L.2010B3D73010B3D73B02L.201B03D7B01B03D7D02K.201I05K02K.20B40C1C2050C2B10B4B02J.2B0B4B01E20E20C4B02K.20C40K2B0C4B02K.20B4Q7C02K.2B07Pa71B02K.2B07Pa7102M.207GaCcFa702O.27GacacFaB72N.B27GaCcFa7C2L.2W72K.27Ub72L.W2Z.P.") } },
+        { "look", new[] { Unpack("Z.Z.Z.C.B2Z.G.2B0B2M.D2N.201B0B2I.B2D02M.20C1B0I2B0C102M.20D1K0D102M.20J1G7102N.2H0B1B7E3B702N.2B0E3B07I372N.20C3B73707B3C7D372M.2B0C3D707B3E7B3702L.2B0C3D707B3E7B3702K.2D0E3B07B3E7B3702K.2B01H05B7E3B710B2J.20B4B0C1B2050H7D02I.20B4B01E20E2B10B7B4B0B2F.2B0B4B01L2B10B7C4B02E.20C401B2626C2626B2C10B7C402E.2B0B401C26E26C2D1G0F.204B01M2C1B0F2F.2C0B1E2626E2C102M.2C0B1E26E2C102O.B2C01I2B1B02R.B2B0505C05D0B2U.B2C5B2D5B2Y.C2B.D2Z.W."), Unpack("Z.Z.Z.S.C2N.D2M.B2C02L.2D0B2J.2B0B102L.2B0B1B0J20C1B02M.20D1J0D102N.20B1G7I102N.201B7E3B7B1G02N.207I37B0E3B0N.207B3C7D3703B737B302M.207B3E7B3703D7B302M.207B3E7B3703D7B3B02K.2017B3E7B37B0E3C02K.20B1B7E3B75J0B2J.2D0H750B2C1B0B4B02I.20B4B0B1D2B7D2B1B0C4B02H.20C401F2B7D2B1B0C4B02G.20C401B2626B276262C1B0C402G.20B4B0D26E26B2D1C04B02F.20B401N2C10C2B02F.20B40B1E2626D2C102C.B2H.2C0B1F26E2B102O.B2B0B1I2B1B02R.B2C0505C0B5B0B2U.C2C5B2D52Y.25B2B.D2Z..2U.") } },
+        { "wait", new[] { Unpack("Z.Z.P.C9H.D2O.C2C.C9G.2D0B2K.B2C02B.C9H.20B1B02.I2B0B102B.C9H.20C1B02I0C1B02M.20E10G10D102C.C9H.20R102N.2I0C1H02N.2C0E3B01B0E3B02D.2I.2B0B3B7373010B3B7373B0D202G.2C0B3D73010B3D73B02B0402G.2010B3D73010B3D73C0C402G.201B0E3B01B0E3B0D402H.2K05H0D402H.2B0B40C1C2050C2C10C402I.20C40B1E20E2C1C02J.20C401L2E102J.20C401B2626C2626B2D102J.2B0B401C26E26C2C102L.204B01M2C102L.2C0B1E2626D2C102N.2C0B1E26D2C102P.C2C01F2B1C02T.B20C5C0C5C2W.2525C2B52Z..2.2C.B2Z.X."), Unpack("Z.F.C9I.2S.2C.C9H.20C2M.C202B.C9G.2E02J.B2D02B.C9H.20B1B0J2B0C102M.20D1J0D1B02B.C9H.20R102N.20R102N.2I0C1H02N.2C0E3B01B0E3B02N.2B0B3B7373010B3B7373B02L.2010B3D73010B3D73B02.B2I.2010B3D73010B3D73C02B0C2F.201B0E3B01B0E3D0D4B0F.2K05I0F4B0E.2B0B40B1D2050C2C1B0D4B0B2E.20C401F20E2C1D0C2G.20C401M2D102J.20C401B2626C2626B2C1B02K.20B401C26E26C2C102L.2040B1M2B1B02M.2B0B1E2626D2B1B02O.B2B0B1D26D2B1B02R.B2B0505C05D0B2U.B2C5B0D5B2Y.I2Z.Z.Z.G.") } },
+        { "done", new[] { Unpack("Z.P.B2G.BcZ..2R.B2.BdE.B9D.20C2M.B2B02L.2E0B2I.B2D02M.20C1B0I2B0C102M.20D1J0D1B02C.B9H.20R102N.20R102N.2B0Q102N.20R102H.E2.20B1E0E1E0B10H2E020B10E10C10E10102F02B0C4C0H1050H1B0D402.2B0D4B0G1050G10E402C.2B0D40D1D20C2D10D4B02E.B2B0B40C1J2D104B0B2H.2C0C1L2C1C02K.20D1B2626C2626B2D102K.20D1C26E26C2C1B02K.20D1M2C102M.20C1E2626E2B1B02N.20C1E26E2B1B02P.2B0B1I21C02R.B2B0505C05D0B2U.B2C5B2D5B2Y.C2B.D2Z.W."), Unpack("G.BdB2G.B9F.C2M.2D0B2K.B2B0B2M.20B1B0K2B0B102M.20D1K0C1B02M.20R102D.BcH.20R102I.BcC.2B0Q102N.2B0Q102H.C2C.20R1B02B.C2.2C0C2B0B1E0E1E0B10C2C0B2B0B4C0B10E10C10E101D0B402.20E40H1050G1B0D4B02B.20E40E1B20502E10E4B02D.2B0C40C1E20D2C1B0B4B0B2F.B2C0D1K2C1C0B2J.20D1L2E102K.20D1B2626C2626B2D102K.20D1C26E26C2C102L.2B0C1M2C102M.2B0B1E2626D2C102O.2B0B1E26D2B1B02Q.B2C01F21D02T.C2C5C0C5C2W.2525C2B52Z..2.2C.B2Z.Z.Z.Z.R.") } },
+        { "fail", new[] { Unpack("Z.Z.Z.Z.K.C2P.C2.dK.2C0B2L.B2C0CdK.201B0B2B.E2.B2B0B10CdK.20C1B0B2E02B0D102dL.20D1E01E0C1B02M.2I0C1H02N.2C0E3B01B0E3B02N.2B0G3010G302N.2B0B3B7373010B3B7373B02L.2C0B3D73010B3D73B02L.201B03D7B01B03D7C02L.20B1H05H0B102K.2D0D1B20502E1D02J.2B0B40B1E20D2B1B0B402J.20C401L210C402J.20C401B2626C2626B2B0C402I.20C401C26E26C210C402I.20B40B1M210B402J.2D0B1E2626E2B10402K.2C0B1F26E2B1C02M.C2B0B1I2B1B0B2Q.B2B0505C05D0B2U.B2C5B2D5B2Y.C2B.D2Z.W."), Unpack("Z.Z.Z.Z.K.C2P.C2M.2C0B2L.B2C02M.201B0B2B.E2.B2B0B102dL.20C1B0B2E02B0D10CdK.20D1E01E0C1B0CdK.2I0C1H02.dL.2C0E3B01B0E3B02N.2B0G3010G302N.2B0B3B7373010B3B7373B02L.2C0B3D73010B3D73B02L.201B03D7B01B03D7C02L.20B1H05H0B102K.2D0D1B20502E1D02J.2B0B40B1E20D2B1B0B402J.20C401L210C402J.20C401B2626C2626B2B0C402I.20C401C26E26C210C402I.20B40B1M210B402J.2D0B1E2626E2B10402K.2C0B1F26E2B1C02M.C2B0B1I2B1B0B2Q.B2B0505C05D0B2U.B2C5B2D5B2Y.C2B.D2Z.W."), Unpack("Z.Z.Z.Z.K.C2P.C2M.2C0B2L.B2C02M.201B0B2B.E2.B2B0B102M.20C1B0B2E02B0D102M.20D1E01E0C1B02dL.2I0C1H02CdK.2C0E3B01B0E3B02CdK.2B0G3010G302.dL.2B0B3B7373010B3B7373B02L.2C0B3D73010B3D73B02L.201B03D7B01B03D7C02L.20B1H05H0B102K.2D0D1B20502E1D02J.2B0B40B1E20D2B1B0B402J.20C401L210C402J.20C401B2626C2626B2B0C402I.20C401C26E26C210C402I.20B40B1M210B402J.2D0B1E2626E2B10402K.2C0B1F26E2B1C02M.C2B0B1I2B1B0B2Q.B2B0505C05D0B2U.B2C5B2D5B2Y.C2B.D2Z.W.") } },
+        { "doze", new[] { Unpack("Z.Z.Z..C2Q.B2M.2C0B2L.C2B02L.2B01B0B2D.2D.2C0C8M.20C1B0D20D2B0C182M.20D1D0B1D0D1C8M.20R102N.20R102N.2B0Q102N.20R102M.2B010E10C10E10102L.20C1E0E1E0B102L.20I1050H1B02K.20I1050H1B02K.2D0C1D20C2C1E02J.2B0B40B1K210C402J.20C401L210C402J.20C401B2626C2626B20C402J.20C401C26E26C20C402K.20B401M210B402K.2040B1E2626E210402M.2B0C1E26E2B1C02N.B2B0B1I21C0B2Q.B2B0505C05D0B2U.B2C5B2D5B2Y.C2B.D2Z.W."), Unpack("Z.Z.Z..C2Q.2D8J.2C0B2L.C2B028K.2B01B0B2C.B2D.2C0108M.20C1B0C2B0D20D1D8K.20D1D0C1C0D1B02M.20R102N.20R102N.2B0Q102N.20R102M.2B010E10C10E10102L.20C1E0E1E0B102L.20I1050H1B02K.20I1050H1B02K.2D0C1D20C2C1E02J.2B0B40B1K210C402J.20C401L210C402J.20C401B2626C2626B20C402J.20C401C26E26C20C402K.20B401M210B402K.2040B1E2626E210402M.2B0C1E26E2B1C02N.B2B0B1H2B1C0B2Q.B2B0505C05D0B2U.B2C5B2D5B2Y.C2B.D2Z.W."), Unpack("Z.C.D8Z.H.8Z.H.8L.D2N.D2D8I.2D0B2J.B2D02M.20B1B0J2C0B102M.20D1K0C1B02M.20R102N.20R102N.2B0Q102N.20R102N.2010E10C10E10102L.20C1E0E1E0B102L.20I1050H1B02K.20I1050I102K.2D0D1C20C2D1D02J.2B0B40B1J2B10C402J.20C401L210C402J.20C401B2626C2626B20C402J.20C401C26E26C20C402K.20B401M210B402K.2040B1E2626E210402M.2B0B1F26E2B1C02N.B2B0B1I2B1B0B2Q.B2B0505C05D0B2U.B2C5B2D5B2Y.C2B.D2Z.W.") } },
+    };
+}
