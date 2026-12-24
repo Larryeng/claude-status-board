@@ -645,7 +645,7 @@ async function sendFace(dir, exe, run) {
   } catch (e) { tell({ face: `failed at ${i}: ` + String(e?.message || e).slice(0, 160) }); }
 }
 /* ---------- claudetop: the board for a terminal, one small program next to claude.exe ---------- */
-const CLI = "1"; let cliBusy = false;
+const CLI = "2"; let cliBusy = false;
 function cliRow(say, bad) { const on = store.get("cli", false), b = $("s-cli"); b.disabled = cliBusy; b.textContent = cliBusy ? "處理中" : on ? "移除" : "安裝"; b.style.cssText = on ? "background:var(--quiet);color:var(--ink)" : ""; $("s-cli-say").textContent = say || (on ? "已安裝，打開終端機輸入 claudetop，按 q 離開" : "裝好後在終端機打 claudetop 就能全螢幕監看，按 q 離開"); $("s-cli-say").classList.toggle("err", !!bad); }
 async function cli(pressed) {
   if (cliBusy || !fullOk && !pressed || !pressed && !store.get("cli", false)) return;

@@ -1,4 +1,4 @@
-// claudetop: Claude 狀態板 for the terminal, in the manner of htop.
+// claudetop: Claude Status Board (Claude 狀態板) for the terminal, in the manner of htop.
 // Built on this computer with the C# 5 compiler that ships with Windows; no packages. It only reads:
 //   ~/.claude/projects                      what Claude Code sessions on this computer are doing
 //   ~/.claude-board/state.json       chats, automations and Claude Duet credit, as the board's window last saw them
@@ -23,7 +23,7 @@ class Proc { public int Pid; public string Kind; public double Cpu; public long 
 class Log { public long Stamp = -1; public string Title = "", Step = "", Cwd = "", LastStep = ""; public bool Over, Busy; public DateTime Start; }
 
 static class Top {
-    public const string Version = "1";
+    public const string Version = "2";
     static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Shared = Path.Combine(Home, ".claude-board"), Projects = Path.Combine(Path.Combine(Home, ".claude"), "projects");
     static readonly bool Windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
 
@@ -33,38 +33,50 @@ static class Top {
     [DllImport("kernel32.dll")] static extern bool SetConsoleMode(IntPtr h, uint m);
     [DllImport("user32.dll", CharSet = CharSet.Auto)] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, string l, uint flags, uint ms, out IntPtr r);
 
+    // Two languages. The display language of Windows decides, until --lang or the l key does.
+    static string lang = ""; static bool English { get { return lang != "" ? lang == "en" : !CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase); } }
+    static string Say(string zh, string en) { return English ? en : zh; }
+
     static int Main(string[] args) {
-        string a = args.Length > 0 ? args[0] : "";
+        Recall(); string a = "", bad = null;
+        for (int i = 0; i < args.Length; i++) {
+            if (args[i] == "--lang" || args[i].StartsWith("--lang=")) { string v = args[i] == "--lang" ? i + 1 < args.Length ? args[++i] : "" : args[i].Substring(7); if (v == "en" || v == "zh") lang = v; else bad = "--lang " + v; }
+            else if (a == "") a = args[i]; else bad = args[i];
+        }
         Encoding before = null; try { before = Console.OutputEncoding; Console.OutputEncoding = new UTF8Encoding(false); } catch { }
         try {
+            if (bad == null && a != "" && Array.IndexOf(new[] { "--version", "--help", "-h", "/?", "--add-path", "--once" }, a) < 0) bad = a;
+            if (bad != null) { Console.WriteLine(Say("不認得「" + Clean(bad, 40) + "」。", "Unknown option: " + Clean(bad, 40))); Help(); return 2; }
             if (a == "--version") { Console.WriteLine("claudetop " + Version); return 0; }
             if (a == "--help" || a == "-h" || a == "/?") { Help(); return 0; }
             if (a == "--add-path") { return AddPath(); }
             if (a == "--once" || Console.IsOutputRedirected) { Once(); return 0; }
-            if (a != "") { Console.WriteLine("不認得「" + Clean(a, 40) + "」。"); Help(); return 2; }
-            Recall(); return Run();
+            return Run();
+        } catch (IOException) { return 0;                                  // the reader of a pipe left early, as head does
         } finally { try { if (before != null) Console.OutputEncoding = before; } catch { } }
     }
     // The two choices that last: whether the owl shows, and which of its two drawings suits this terminal's cells.
     static readonly string Prefs = Path.Combine(Shared, "claudetop.ini");
-    static void Keep() { try { Directory.CreateDirectory(Shared); File.WriteAllText(Prefs, (pet ? "owl" : "plain") + " " + (wide ? "wide" : "narrow")); } catch { } }
-    static void Recall() { try { string t = File.Exists(Prefs) ? File.ReadAllText(Prefs) : ""; if (t.Contains("plain")) pet = false; if (t.Contains("wide")) wide = true; } catch { } }
+    static void Keep() { try { Directory.CreateDirectory(Shared); File.WriteAllText(Prefs, (pet ? "owl" : "plain") + " " + (wide ? "wide" : "narrow") + (lang == "" ? "" : " lang-" + lang)); } catch { } }
+    static void Recall() { try { string t = File.Exists(Prefs) ? File.ReadAllText(Prefs) : ""; if (t.Contains("plain")) pet = false; if (t.Contains("wide")) wide = true; if (t.Contains("lang-en")) lang = "en"; if (t.Contains("lang-zh")) lang = "zh"; } catch { } }
     static void Help() {
-        Console.WriteLine("claudetop            全螢幕監看，按 q 離開\nclaudetop --once     印出目前狀態就結束\nclaudetop --add-path 把這個程式的資料夾加進 PATH\nclaudetop --version  版本");
+        Console.WriteLine(Say(
+            "claudetop                 全螢幕監看，按 q 離開\nclaudetop --once          印出目前狀態就結束\nclaudetop --lang en|zh    這次用英文或中文（按 l 切換會記住）\nclaudetop --add-path      把這個程式的資料夾加進 PATH\nclaudetop --version       版本",
+            "claudetop                 watch full screen; press q to quit\nclaudetop --once          print the current state and exit\nclaudetop --lang en|zh    use English or Chinese this time (the l key is remembered)\nclaudetop --add-path      add this program's folder to your PATH\nclaudetop --version       show the version"));
     }
     static bool OnPath() {
         string me = Folder(); foreach (string p in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)) if (string.Equals(p.Trim().Trim('"').TrimEnd('\\', '/'), me, StringComparison.OrdinalIgnoreCase)) return true; return false;
     }
     static string Folder() { return Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location).TrimEnd('\\', '/'); }
     static int AddPath() {
-        if (!Windows) { Console.WriteLine("只在 Windows 上需要。"); return 1; }
+        if (!Windows) { Console.WriteLine(Say("只在 Windows 上需要。", "This is only needed on Windows.")); return 1; }
         using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey("Environment")) {
             string old = Convert.ToString(k.GetValue("Path", "", Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames)), me = Folder();
-            foreach (string p in old.Split(';')) if (string.Equals(Environment.ExpandEnvironmentVariables(p).TrimEnd('\\'), me, StringComparison.OrdinalIgnoreCase)) { Console.WriteLine("已經在 PATH 裡了。重新打開終端機就能用。"); return 0; }
+            foreach (string p in old.Split(';')) if (string.Equals(Environment.ExpandEnvironmentVariables(p).TrimEnd('\\'), me, StringComparison.OrdinalIgnoreCase)) { Console.WriteLine(Say("已經在 PATH 裡了。重新打開終端機就能用。", "Its folder is already on your PATH. Open a new terminal to use it.")); return 0; }
             k.SetValue("Path", old == "" ? me : old.TrimEnd(';') + ";" + me, Microsoft.Win32.RegistryValueKind.ExpandString);
         }
         IntPtr r; try { SendMessageTimeout(new IntPtr(0xffff), 0x1A, IntPtr.Zero, "Environment", 2, 2000, out r); } catch { }
-        Console.WriteLine("好了。重新打開終端機，就可以直接打 claudetop。"); return 0;
+        Console.WriteLine(Say("好了。重新打開終端機，就可以直接打 claudetop。", "Added to your PATH. Open a new terminal, then type claudetop.")); return 0;
     }
 
     // ---------- what is known ----------
@@ -112,7 +124,7 @@ static class Top {
             if (l.Count == 0 || at <= limitsAt) return; var a = limits.FirstOrDefault(x => x.Key == "five"); var b = l.FirstOrDefault(x => x.Key == "five");
             // the five-hour figure rose while nothing known was running: some chat or cloud session is at work
             if (a != null && b != null && b.Pct > a.Pct && Math.Abs((a.Reset - b.Reset).TotalMinutes) < 10 && (at - limitsAt).TotalMinutes < 20 && seenJob < limitsAt) {
-                pulse = new Job { Id = "pulse", Title = "Claude 正在工作", Step = "五小時用量從 " + Math.Round(a.Pct) + "% 升到 " + Math.Round(b.Pct) + "%，這項工作沒有回報內容", Start = pulse != null && (at - pulseAt).TotalMinutes < 6 ? pulse.Start : limitsAt }; pulseAt = at;
+                pulse = new Job { Id = "pulse", Title = Say("Claude 正在工作", "Claude is working"), Step = Say("五小時用量從 " + Math.Round(a.Pct) + "% 升到 " + Math.Round(b.Pct) + "%，這項工作沒有回報內容", "5-hour usage rose from " + Math.Round(a.Pct) + "% to " + Math.Round(b.Pct) + "%; this work did not report what it is"), Start = pulse != null && (at - pulseAt).TotalMinutes < 6 ? pulse.Start : limitsAt }; pulseAt = at;
             }
             limits = l; limitsAt = at;
         }
@@ -120,7 +132,7 @@ static class Top {
     static void AskUsage(bool now) {
         if (asking || (DateTime.Now - triedUsage).TotalSeconds < (now ? 5 : 60) || !now && (DateTime.Now - limitsAt).TotalSeconds < 90) return; asking = true; triedUsage = DateTime.Now;
         var t = new Thread(delegate() {
-            string note = "讀不到用量";
+            string note = Say("讀不到用量", "Can't read usage");
             try {
                 string exe = Path.Combine(Home, Path.Combine(".local", Path.Combine("bin", Windows ? "claude.exe" : "claude")));
                 var i = new ProcessStartInfo(File.Exists(exe) ? exe : "claude", "-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --strict-mcp-config --setting-sources \"\"");
@@ -130,20 +142,34 @@ static class Top {
                     p.StandardInput.Write("{\"type\":\"control_request\",\"request_id\":\"u1\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n"); p.StandardInput.Close();
                     if (!read.Wait(45000)) { try { p.Kill(); } catch { } }
                     else foreach (string line in read.Result.Split('\n')) if (line.Contains("\"control_response\"")) {
-                        var q = Obj(Get(Obj(Get(Obj(Get(Obj(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.DeserializeObject(line)), "response")), "response")), "rate_limits")); if (q == null) { note = "Claude Code 還沒登入"; continue; }
+                        var q = Obj(Get(Obj(Get(Obj(Get(Obj(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.DeserializeObject(line)), "response")), "response")), "rate_limits")); if (q == null) { note = Say("Claude Code 還沒登入", "Claude Code is not signed in"); continue; }
                         var l = new List<Limit>(); Action<string, object> add = delegate(string k, object w) { var d = Obj(w); if (d != null && Get(d, "utilization") != null) l.Add(new Limit { Key = k, Pct = Math.Max(0, Math.Min(100, N(Get(d, "utilization")))), Reset = When(Get(d, "resets_at")) }); };
                         add("five", Get(q, "five_hour")); add("week", Get(q, "seven_day")); foreach (object m in List(Get(q, "model_scoped"))) add("week:" + Clean(S(Get(Obj(m), "display_name")), 20), m);
                         if (l.Count > 0) { Take(l, DateTime.Now); note = ""; }
                     }
                 }
-            } catch (System.ComponentModel.Win32Exception) { note = "找不到 Claude Code"; } catch { }
+            } catch (System.ComponentModel.Win32Exception) { note = Say("找不到 Claude Code", "Claude Code not found"); } catch { }
             usageNote = note; asking = false; Wake.Set();
         }); t.IsBackground = true; t.Start();
     }
 
     // ---------- Claude Code on this computer ----------
     static readonly Dictionary<string, Log> hot = new Dictionary<string, Log>(); static DateTime scanned = DateTime.MinValue;
-    static readonly Dictionary<string, string> Tool = new Dictionary<string, string> { { "Bash", "執行指令" }, { "PowerShell", "執行指令" }, { "Edit", "修改檔案" }, { "Write", "寫檔案" }, { "MultiEdit", "修改檔案" }, { "NotebookEdit", "修改筆記本" }, { "Read", "讀檔案" }, { "Grep", "搜尋程式碼" }, { "Glob", "找檔案" }, { "WebFetch", "讀網頁" }, { "WebSearch", "上網查資料" }, { "Task", "交給子代理" }, { "Agent", "交給子代理" } };
+    static string Doing(string tool) {
+        switch (tool) {
+            case "Bash": case "PowerShell": return Say("執行指令", "Running a command");
+            case "Edit": case "MultiEdit": return Say("修改檔案", "Editing");
+            case "Write": return Say("寫檔案", "Writing");
+            case "NotebookEdit": return Say("修改筆記本", "Editing a notebook");
+            case "Read": return Say("讀檔案", "Reading");
+            case "Grep": return Say("搜尋程式碼", "Searching code");
+            case "Glob": return Say("找檔案", "Finding files");
+            case "WebFetch": return Say("讀網頁", "Reading a web page");
+            case "WebSearch": return Say("上網查資料", "Searching the web");
+            case "Task": case "Agent": return Say("交給子代理", "Handing off to a subagent");
+            default: return Say("使用 ", "Using ") + tool;
+        }
+    }
     static void ReadCode() {
         DateTime n = DateTime.UtcNow;
         if ((n - scanned).TotalSeconds > 20) { scanned = n; try { if (Directory.Exists(Projects)) foreach (string d in Directory.GetDirectories(Projects)) foreach (string f in Directory.GetFiles(d, "*.jsonl")) if (!hot.ContainsKey(f) && (n - File.GetLastWriteTimeUtc(f)).TotalMinutes < 60) hot[f] = new Log(); } catch { } }
@@ -170,14 +196,14 @@ static class Top {
             if (type == "assistant" && step == "") {
                 var t = List(c).Select(Obj).LastOrDefault(x => S(Get(x, "type")) == "tool_use");
                 if (t != null) {
-                    string id = S(Get(t, "id")), name = S(Get(t, "name")), say; busy = true; for (int k = i + 1; k < lines.Length && busy; k++) if (lines[k].Contains("\"tool_result\"") && lines[k].Contains(id)) busy = false;
+                    string id = S(Get(t, "id")), name = S(Get(t, "name")); busy = true; for (int k = i + 1; k < lines.Length && busy; k++) if (lines[k].Contains("\"tool_result\"") && lines[k].Contains(id)) busy = false;
                     var input = Obj(Get(t, "input")); string d = S(Get(input, "description")), p = S(Get(input, "file_path")).Split('/', '\\').Last();
-                    step = Clean((Tool.TryGetValue(name, out say) ? say : "使用 " + name) + (d != "" ? "：" + d : p != "" ? "：" + p : ""), 120);
-                } else { step = "整理回覆"; over = S(Get(m, "stop_reason")) == "end_turn"; }
+                    step = Clean(Doing(name) + (d != "" ? Say("：", ": ") + d : p != "" ? Say("：", ": ") + p : ""), 120);
+                } else { step = Say("整理回覆", "Writing the reply"); over = S(Get(m, "stop_reason")) == "end_turn"; }
             }
             if (type == "user" && !(Get(o, "isMeta") is bool && (bool)Get(o, "isMeta"))) {
                 string t = c is string ? (string)c : S(Get(List(c).Select(Obj).FirstOrDefault(x => S(Get(x, "type")) == "text"), "text")); if (t.Trim() == "" || t.TrimStart().StartsWith("<")) continue;
-                asked = true; title = Clean(t.Trim().Split('\n')[0], 60); start = When(Get(o, "timestamp")); if (step == "") step = "思考中";
+                asked = true; title = Clean(t.Trim().Split('\n')[0], 60); start = When(Get(o, "timestamp")); if (step == "") step = Say("思考中", "Thinking");
             }
         }
         if (title != "") h.Title = title; if (start > DateTime.MinValue) h.Start = start; h.Step = step; h.Over = over; h.Busy = busy;
@@ -189,7 +215,7 @@ static class Top {
         DateTime n = DateTime.UtcNow; double gap = (n - procAt).TotalSeconds; if (gap < 1.8) return; procAt = n; var now = new List<Proc>();
         foreach (string name in new[] { "claude", "ClaudeBoardTray", "claudetop" }) foreach (var p in Process.GetProcessesByName(name)) using (p) try {
             Proc q; bool known = last.TryGetValue(p.Id, out q); TimeSpan used = p.TotalProcessorTime;
-            if (!known) { string kind = name == "claudetop" ? "claudetop" : name == "ClaudeBoardTray" ? "狀態板常駐程式" : "Claude"; if (name == "claude") try { string f = p.MainModule.FileName; kind = f.IndexOf("WindowsApps", StringComparison.OrdinalIgnoreCase) >= 0 || f.IndexOf("AnthropicClaude", StringComparison.OrdinalIgnoreCase) >= 0 ? "Claude 桌面版" : "Claude Code"; } catch { } q = new Proc { Pid = p.Id, Kind = kind, Start = p.StartTime }; }
+            if (!known) { string kind = name == "claudetop" ? "claudetop" : name == "ClaudeBoardTray" ? Say("狀態板常駐程式", "Status board tray icon") : "Claude"; if (name == "claude") try { string f = p.MainModule.FileName; kind = f.IndexOf("WindowsApps", StringComparison.OrdinalIgnoreCase) >= 0 || f.IndexOf("AnthropicClaude", StringComparison.OrdinalIgnoreCase) >= 0 ? Say("Claude 桌面版", "Claude Desktop") : "Claude Code"; } catch { } q = new Proc { Pid = p.Id, Kind = kind, Start = p.StartTime }; }
             else q.Cpu = Math.Max(0, (used - q.Used).TotalSeconds / gap / Environment.ProcessorCount * 100);
             q.Used = used; q.Mem = p.WorkingSet64; now.Add(q);
         } catch { }
@@ -207,17 +233,23 @@ static class Top {
     static void ReadAll() { ReadBoard(); ReadCode(); ReadProcs(); AskUsage(false); }
     static Limit Of(string k) { lock (Lock) { var x = limits.FirstOrDefault(l => l.Key == k); return x == null ? null : x.Reset > DateTime.MinValue && x.Reset < DateTime.Now ? new Limit { Key = k } : x; } }
 
-    static string Clock(DateTime t) { int d = (t.Date - DateTime.Now.Date).Days; return (d == 0 ? "" : d == 1 ? "明天 " : d == -1 ? "昨天 " : t.Month + "/" + t.Day + " ") + t.ToString("HH:mm"); }
-    static string Span(TimeSpan d) { if (d < TimeSpan.Zero) d = TimeSpan.Zero; return d.TotalSeconds < 60 ? (int)d.TotalSeconds + " 秒" : d.TotalMinutes < 60 ? (int)d.TotalMinutes + " 分" : d.TotalHours < 24 ? (int)d.TotalHours + " 小時" + (d.Minutes > 0 ? " " + d.Minutes + " 分" : "") : (int)d.TotalDays + " 天" + (d.Hours > 0 ? " " + d.Hours + " 小時" : ""); }
+    static string Clock(DateTime t) { int d = (t.Date - DateTime.Now.Date).Days; return (d == 0 ? "" : d == 1 || d == -1 ? English ? t.ToString("ddd ", CultureInfo.InvariantCulture) : d == 1 ? "明天 " : "昨天 " : t.Month + "/" + t.Day + " ") + t.ToString("HH:mm", CultureInfo.InvariantCulture); }
+    static string Span(TimeSpan d) {
+        if (d < TimeSpan.Zero) d = TimeSpan.Zero; string day = Say(" 天", "d"), hour = Say(" 小時", "h"), min = Say(" 分", "m");
+        return d.TotalSeconds < 60 ? (int)d.TotalSeconds + Say(" 秒", "s") : d.TotalMinutes < 60 ? (int)d.TotalMinutes + min : d.TotalHours < 24 ? (int)d.TotalHours + hour + (d.Minutes > 0 ? " " + d.Minutes + min : "") : (int)d.TotalDays + day + (d.Hours > 0 ? " " + d.Hours + hour : "");
+    }
+    static string Ahead(TimeSpan d) { return Say(Span(d) + "後", "in " + Span(d)); }
+    static string Resets(TimeSpan d) { return Say(Span(d) + "後重置", "resets in " + Span(d)); }
+    static string StepOf(Job j) { return (j.Status == "waiting" ? Say("在等你：", "Waiting for you: ") : "") + (j.Auto ? Say("排程執行中", "Scheduled run") : j.Step); }
     static string Run(DateTime from) { var d = DateTime.Now - from; if (d < TimeSpan.Zero) d = TimeSpan.Zero; return d.TotalHours >= 1 ? (int)d.TotalHours + ":" + d.Minutes.ToString("00") + ":" + d.Seconds.ToString("00") : d.Minutes + ":" + d.Seconds.ToString("00"); }
-    static string Src(string s) { return s == "duet" ? "Duet" : s == "code" ? "Code" : "對話"; }
+    static string Src(string s) { return s == "duet" ? "Duet" : s == "code" ? "Code" : Say("對話", "Chat"); }
 
     static void Once() {
         ReadBoard(); ReadCode(); AskUsage(true); for (int i = 0; i < 100 && asking; i++) Thread.Sleep(100); var jobs = Jobs(); var o = new StringBuilder();
-        foreach (var k in new[] { "five", "week" }) { var l = Of(k); o.AppendLine((k == "five" ? "五小時  " : "每週    ") + (l == null ? "還沒讀到" : Math.Round(l.Pct) + "%" + (l.Reset > DateTime.MinValue ? "，" + Span(l.Reset - DateTime.Now) + "後重置" : ""))); }
-        if (duetTotal > 0 && duetReset > DateTime.Now) o.AppendLine("Duet    US$" + duetUsed.ToString("0.00") + " / " + duetTotal.ToString("0") + "，截至 " + Clock(duetAt));
-        o.AppendLine(jobs.Count == 0 ? "現在沒有工作在跑" : "進行中 " + jobs.Count + " 件"); foreach (var j in jobs) o.AppendLine("  [" + Src(j.Source) + "] " + Run(j.Start) + "  " + j.Title + (j.Step != "" ? "，" + (j.Status == "waiting" ? "在等你：" : "") + j.Step : ""));
-        foreach (var s in soon.Where(x => x.At > DateTime.Now).Take(3)) o.AppendLine("接下來  " + Clock(s.At) + "  " + s.Name); Console.Write(o.ToString());
+        foreach (var k in new[] { "five", "week" }) { var l = Of(k); o.AppendLine((k == "five" ? Say("五小時  ", "5-hour  ") : Say("每週    ", "Weekly  ")) + (l == null ? Say("還沒讀到", "not read yet") : Math.Round(l.Pct) + "%" + (l.Reset > DateTime.MinValue ? Say("，", ", ") + Resets(l.Reset - DateTime.Now) : ""))); }
+        if (duetTotal > 0 && duetReset > DateTime.Now) o.AppendLine("Duet    US$" + duetUsed.ToString("0.00") + " / " + duetTotal.ToString("0") + Say("，截至 ", ", as of ") + Clock(duetAt));
+        o.AppendLine(jobs.Count == 0 ? Say("現在沒有工作在跑", "Nothing is running") : Say("進行中 " + jobs.Count + " 件", jobs.Count + " running")); foreach (var j in jobs) o.AppendLine("  [" + Src(j.Source) + "] " + Run(j.Start) + "  " + j.Title + (j.Step != "" ? Say("，", ", ") + StepOf(j) : ""));
+        foreach (var s in soon.Where(x => x.At > DateTime.Now).Take(3)) o.AppendLine(Say("接下來  ", "Next    ") + Clock(s.At) + "  " + s.Name); Console.Write(o.ToString());
     }
 
     // ---------- drawing ----------
@@ -238,9 +270,10 @@ static class Top {
     }
     static string Meter(double share, int w, bool high, bool thin) { int n = (int)Math.Round(Math.Max(0, Math.Min(1, share)) * w); if (share > 0 && n == 0) n = 1; char c = thin ? '\u2584' : ' '; string set = thin ? "\x1b[38;2;" : "\x1b[48;2;"; return set + (high ? "226;84;66m" : "217;119;87m") + new string(c, n) + set + "92;85;77m" + new string(c, w - n) + Off; }
 
+    static readonly string[] Looks = { "search", "read", "look", "check", "test", "review", "find", "fetch", "verif" };
     static string Mood(List<Job> jobs) {
         if (jobs.Any(j => j.Status == "waiting")) return "wait"; if (DateTime.Now < partyUntil) return partyOk ? "done" : "fail";
-        if (jobs.Count == 0) return DateTime.Now.TimeOfDay.TotalSeconds % 22 > 14 ? "doze" : "idle"; var t = jobs[0]; return t.Auto || "查搜找讀看檢測驗".IndexOfAny(t.Step.ToCharArray()) >= 0 ? "look" : "type";
+        if (jobs.Count == 0) return DateTime.Now.TimeOfDay.TotalSeconds % 22 > 14 ? "doze" : "idle"; var t = jobs[0]; return t.Auto || "查搜找讀看檢測驗".IndexOfAny(t.Step.ToCharArray()) >= 0 || Looks.Any(w => t.Step.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0) ? "look" : "type";
     }
     static string[] Owl(string mood) {                                  // half blocks: one character is two pixels, one above the other
         var all = (wide ? FramesWide : Frames)[mood]; int wid = wide ? WidWide : Wid; double t = DateTime.Now.TimeOfDay.TotalSeconds; string px = all[(int)(t * (mood == "idle" || mood == "doze" ? .8 : mood == "look" ? 1.6 : 2.5)) % all.Length]; var r = new string[Size / 2];
@@ -260,45 +293,47 @@ static class Top {
 
     static List<Row> Draw(int W, int H) {
         var rows = new List<Row>(); var jobs = Jobs(); var past = Pasts(); bool wait = jobs.Any(j => j.Status == "waiting"); DateTime n = DateTime.Now;
-        string top = wait ? OnW : jobs.Count > 0 ? OnO : OnQ; var r = new Row(top); r.Put(1, Bold, "Claude 狀態板", W - 2); r.Put(16, "", wait ? "有工作在等你" : jobs.Count > 0 ? "進行中 " + jobs.Count + " 件" : "閒置中", W - 28); if (W > 40) r.Put(W - 9, "", n.ToString("HH:mm:ss"), 8); rows.Add(r);
+        string top = wait ? OnW : jobs.Count > 0 ? OnO : OnQ; var r = new Row(top); string name0 = Say("Claude 狀態板", "Claude Status Board"); int c0 = Width(name0) + 3; r.Put(1, Bold, name0, W - 2); r.Put(c0, "", wait ? Say("有工作在等你", "waiting for you") : jobs.Count > 0 ? Say("進行中 " + jobs.Count + " 件", jobs.Count + " running") : Say("閒置中", "idle"), W - c0 - 11); if (W > 40) r.Put(W - 9, "", n.ToString("HH:mm:ss"), 8); rows.Add(r);
         int wid = wide ? WidWide : Wid; bool art = pet && W >= wid + 46 && H >= 25; int left = art ? wid + 4 : 2, bar = Math.Max(8, Math.Min(38, W - left - 44)); var head = new List<Row>(); Func<Row> line = delegate { var x = new Row(""); head.Add(x); return x; };
         if (art) line();
         Action<string, Limit, string> meter = delegate(string name, Limit l, string none) {
             var x = line(); x.Put(left, "", name, 7); x.Raw(left + 8, Meter(l == null ? 0 : l.Pct / 100, bar, l != null && l.Pct >= 85, !art)); x.Put(left + 9 + bar, Bold + (l != null && l.Pct >= 85 ? Bad : ""), l == null ? "—" : Math.Round(l.Pct) + "%", 5);
-            x.Put(left + 15 + bar, Mut, l == null ? none : l.Reset > DateTime.MinValue ? Span(l.Reset - n) + "後重置" : "還沒開始計時", W - left - 16 - bar); if (art) line();
+            x.Put(left + 15 + bar, Mut, l == null ? none : l.Reset > DateTime.MinValue ? Resets(l.Reset - n) : Say("還沒開始計時", "not started"), W - left - 16 - bar); if (art) line();
         };
-        meter("五小時", Of("five"), usageNote == "" ? "讀取中" : usageNote); meter("每週", Of("week"), "");
+        meter(Say("五小時", "5-hour"), Of("five"), usageNote == "" ? Say("讀取中", "reading") : usageNote); meter(Say("每週", "Weekly"), Of("week"), "");
         List<Limit> more; lock (Lock) more = limits.Where(l => l.Key.StartsWith("week:") && l.Pct > 0).ToList(); foreach (var l in more.Take(art ? 1 : 2)) meter(l.Key.Substring(5), l, "");
-        if (duetTotal > 0 && duetReset > n) { var x = line(); x.Put(left, "", "Duet", 7); x.Raw(left + 8, Meter(duetUsed / duetTotal, bar, duetUsed / duetTotal >= .85, !art)); x.Put(left + 9 + bar, Bold, "US$" + duetUsed.ToString("0.00") + " / " + duetTotal.ToString("0"), 18); x.Put(left + 27 + bar, Mut, "截至 " + Clock(duetAt), W - left - 28 - bar); if (art) line(); }
-        { var x = line(); x.Put(left, "", "程式", 7); x.Put(left + 8, "", procs.Count + " 個", 8); x.Put(left + 17, "", "CPU " + procs.Sum(p => p.Cpu).ToString("0.0") + "%", 11); x.Put(left + 29, "", "記憶體 " + Size2(procs.Sum(p => p.Mem)), 20); if (art) line(); }
-        if (renew > n) { var x = line(); x.Put(left, "", "Pro", 7); x.Put(left + 8, "", renew.Month + "/" + renew.Day + " 續約", 14); x.Put(left + 23, Mut, "還有 " + (renew.Date - n.Date).Days + " 天", 14); }
+        if (duetTotal > 0 && duetReset > n) { var x = line(); x.Put(left, "", "Duet", 7); x.Raw(left + 8, Meter(duetUsed / duetTotal, bar, duetUsed / duetTotal >= .85, !art)); x.Put(left + 9 + bar, Bold, "US$" + duetUsed.ToString("0.00") + " / " + duetTotal.ToString("0"), 18); x.Put(left + 27 + bar, Mut, Say("截至 ", "as of ") + Clock(duetAt), W - left - 28 - bar); if (art) line(); }
+        { var x = line(); x.Put(left, "", Say("程式", "Procs"), 7); x.Put(left + 8, "", procs.Count + Say(" 個", " open"), 8); x.Put(left + 17, "", "CPU " + procs.Sum(p => p.Cpu).ToString("0.0") + "%", 11); x.Put(left + 29, "", Say("記憶體 ", "Memory ") + Size2(procs.Sum(p => p.Mem)), 20); if (art) line(); }
+        if (renew > n) { var x = line(); x.Put(left, "", "Pro", 7); x.Put(left + 8, "", Say(renew.Month + "/" + renew.Day + " 續約", "Renews " + renew.Month + "/" + renew.Day), 14); x.Put(left + 23, Mut, Say("還有 " + (renew.Date - n.Date).Days + " 天", "in " + (renew.Date - n.Date).Days + " days"), 14); }
         if (art) { while (head.Count < Size / 2) head.Add(new Row("")); var s = Owl(Mood(jobs)); for (int i = 0; i < s.Length; i++) head[i].Raw(1, s[i]); }
         rows.AddRange(head);
 
         int space = H - rows.Count - 2; var body = new List<Row>(); r = new Row(OnO); int c2 = 9, c3 = 19, c4 = c3 + Math.Max(14, (W - c3 - 2) * 2 / 5);
         if (view == 0) {
-            r.Put(1, Bold, "來源", 7).Put(c2, Bold, "已執行", 9).Put(c3, Bold, "工作", c4 - c3 - 2).Put(c4, Bold, "目前步驟", W - c4 - 1);
-            foreach (var j in jobs) body.Add(new Row("").Put(1, Orange, Src(j.Source), 7).Put(c2, "", Run(j.Start), 9).Put(c3, Bold, j.Title, c4 - c3 - 2).Put(c4, j.Status == "waiting" ? Bold + Orange : "", (j.Status == "waiting" ? "在等你：" : "") + (j.Total > 0 ? j.Done + "/" + j.Total + "  " : "") + j.Step, W - c4 - 1));
-            if (jobs.Count == 0) body.Add(new Row("").Put(1, Mut, "現在沒有工作在跑", W - 2));
-            if (!boardOpen) body.Add(new Row("").Put(1, Mut, haveState ? "狀態板視窗沒開，對話和 Duet 的工作看不到最新狀態" : "還沒有狀態板的資料，只看得到這台電腦的 Claude Code", W - 2));
-            var next = soon.Where(x => x.At > n).Take(3).ToList(); if (next.Count > 0) { body.Add(new Row("")); body.Add(new Row("").Put(1, Bold + Orange, "接下來", 10)); foreach (var x in next) body.Add(new Row("").Put(1, "", Clock(x.At), 13).Put(c3, "", x.Name, c4 - c3 - 2).Put(c4, Mut, Span(x.At - n) + "後", W - c4 - 1)); }
-            if (past.Count > 0) { body.Add(new Row("")); body.Add(new Row("").Put(1, Bold + Orange, "剛完成", 10)); foreach (var x in past.Take(8)) body.Add(new Row("").Put(1, "", Clock(x.End), 13).Put(c3, "", x.Title, c4 - c3 - 2).Put(c4, x.Ok ? Good : Bad, x.Ok ? "完成" : "失敗", 6).Put(c4 + 6, Mut, Src(x.Source) + (x.Took.TotalSeconds >= 1 ? "，花了 " + Span(x.Took) : ""), W - c4 - 7)); }
+            r.Put(1, Bold, Say("來源", "Source"), 7).Put(c2, Bold, Say("已執行", "Elapsed"), 9).Put(c3, Bold, Say("工作", "Task"), c4 - c3 - 2).Put(c4, Bold, Say("目前步驟", "Current step"), W - c4 - 1);
+            foreach (var j in jobs) body.Add(new Row("").Put(1, Orange, Src(j.Source), 7).Put(c2, "", Run(j.Start), 9).Put(c3, Bold, j.Title, c4 - c3 - 2).Put(c4, j.Status == "waiting" ? Bold + Orange : "", (j.Total > 0 ? j.Done + "/" + j.Total + "  " : "") + StepOf(j), W - c4 - 1));
+            if (jobs.Count == 0) body.Add(new Row("").Put(1, Mut, Say("現在沒有工作在跑", "Nothing is running"), W - 2));
+            if (!boardOpen) body.Add(new Row("").Put(1, Mut, haveState ? Say("狀態板視窗沒開，對話和 Duet 的工作看不到最新狀態", "The board window is closed, so chats and Duet may be out of date") : Say("還沒有狀態板的資料，只看得到這台電腦的 Claude Code", "No data from the board yet: showing Claude Code on this computer only"), W - 2));
+            var next = soon.Where(x => x.At > n).Take(3).ToList(); if (next.Count > 0) { body.Add(new Row("")); body.Add(new Row("").Put(1, Bold + Orange, Say("接下來", "Next"), 10)); foreach (var x in next) body.Add(new Row("").Put(1, "", Clock(x.At), 13).Put(c3, "", x.Name, c4 - c3 - 2).Put(c4, Mut, Ahead(x.At - n), W - c4 - 1)); }
+            if (past.Count > 0) { body.Add(new Row("")); body.Add(new Row("").Put(1, Bold + Orange, Say("剛完成", "Finished"), 10)); foreach (var x in past.Take(8)) body.Add(new Row("").Put(1, "", Clock(x.End), 13).Put(c3, "", x.Title, c4 - c3 - 2).Put(c4, x.Ok ? Good : Bad, x.Ok ? Say("完成", "Done") : Say("失敗", "Failed"), 6).Put(c4 + 7, Mut, Src(x.Source) + (x.Took.TotalSeconds >= 1 ? Say("，花了 ", ", took ") + Span(x.Took) : ""), W - c4 - 8)); }
         } else if (view == 1) {
-            r.Put(1, Bold, "時間", 13).Put(c3, Bold, "排程", c4 - c3 - 2).Put(c4, Bold, "還有多久", W - c4 - 1);
-            foreach (var x in soon.Where(q => q.At > n)) body.Add(new Row("").Put(1, "", Clock(x.At), 15).Put(c3, "", x.Name, c4 - c3 - 2).Put(c4, Mut, Span(x.At - n) + "後", W - c4 - 1)); if (body.Count == 0) body.Add(new Row("").Put(1, Mut, "沒有排程資料，打開狀態板一次就會有", W - 2));
+            r.Put(1, Bold, Say("時間", "When"), 13).Put(c3, Bold, Say("排程", "Scheduled task"), c4 - c3 - 2).Put(c4, Bold, Say("還有多久", "Starts"), W - c4 - 1);
+            foreach (var x in soon.Where(q => q.At > n)) body.Add(new Row("").Put(1, "", Clock(x.At), 15).Put(c3, "", x.Name, c4 - c3 - 2).Put(c4, Mut, Ahead(x.At - n), W - c4 - 1)); if (body.Count == 0) body.Add(new Row("").Put(1, Mut, Say("沒有排程資料，打開狀態板一次就會有", "No schedule yet. Open the status board once to load it"), W - 2));
         } else {
-            r.Put(1, Bold, "PID", 8).Put(10, Bold, "CPU", 7).Put(18, Bold, "記憶體", 9).Put(29, Bold, "已開", 13).Put(43, Bold, "程式", W - 44);
-            foreach (var p in procs) body.Add(new Row("").Put(1, "", p.Pid.ToString(), 8).Put(10, p.Cpu >= 1 ? Bold : "", p.Cpu.ToString("0.0") + "%", 7).Put(18, "", Size2(p.Mem), 9).Put(29, Mut, Span(n - p.Start), 13).Put(43, "", p.Kind, W - 44)); if (body.Count == 0) body.Add(new Row("").Put(1, Mut, "這台電腦上沒有 Claude 程式在執行", W - 2));
+            r.Put(1, Bold, "PID", 8).Put(10, Bold, "CPU", 7).Put(18, Bold, Say("記憶體", "Memory"), 9).Put(29, Bold, Say("已開", "Open for"), 13).Put(43, Bold, Say("程式", "Program"), W - 44);
+            foreach (var p in procs) body.Add(new Row("").Put(1, "", p.Pid.ToString(), 8).Put(10, p.Cpu >= 1 ? Bold : "", p.Cpu.ToString("0.0") + "%", 7).Put(18, "", Size2(p.Mem), 9).Put(29, Mut, Span(n - p.Start), 13).Put(43, "", p.Kind, W - 44)); if (body.Count == 0) body.Add(new Row("").Put(1, Mut, Say("這台電腦上沒有 Claude 程式在執行", "No Claude program is running on this computer"), W - 2));
         }
         rowsMax = Math.Max(0, body.Count - space); scroll = Math.Max(0, Math.Min(scroll, rowsMax)); rows.Add(r); rows.AddRange(body.Skip(scroll).Take(space)); while (rows.Count < H - 1) rows.Add(new Row(""));
         r = new Row(""); int at = 0; Action<string, string, bool> key = delegate(string k, string t, bool on) { int w = Width(k) + Width(t) + 3; if (at + w > W) return; r.Put(at, Bold, k, 5); r.Put(at + Width(k) + (k.Length > 1 ? 1 : 0), on ? OnO + Bold : OnQ, " " + t + " ", w); at += w + 1; };
-        key("1", "工作", view == 0); key("2", "排程", view == 1); key("3", "程式", view == 2); key("↑↓", rowsMax > 0 ? "捲動 " + scroll + "/" + rowsMax : "捲動", false); key("r", asking ? "更新中" : "更新", false); key("s", "貓頭鷹", false); if (pet) key("w", "胖瘦", false); key("q", "離開", false); if (!OnPath() && Windows && at + 30 < W) r.Put(at + 1, Mut, "用 --add-path 可以在任何地方打 claudetop", W - at - 2);
+        key("1", Say("工作", "Tasks"), view == 0); key("2", Say("排程", "Schedule"), view == 1); key("3", Say("程式", "Programs"), view == 2); key("q", Say("離開", "Quit"), false);
+        key("↑↓", Say("捲動", "Scroll") + (rowsMax > 0 ? " " + scroll + "/" + rowsMax : ""), false); key("r", asking ? Say("更新中", "Refreshing") : Say("更新", "Refresh"), false); key("l", Say("English", "中文"), false); key("s", Say("貓頭鷹", "Owl"), false); if (pet) key("w", Say("胖瘦", "Width"), false);
+        if (!OnPath() && Windows && at + 30 < W) r.Put(at + 1, Mut, Say("用 --add-path 可以在任何地方打 claudetop", "Run with --add-path to use it anywhere"), W - at - 2);
         rows.Add(r); return rows;
     }
     static string Size2(long b) { return b >= 1L << 30 ? (b / 1073741824.0).ToString("0.0") + " GB" : b / 1048576 + " MB"; }
 
     static int Run() {
-        if (Windows) { uint m; IntPtr h = GetStdHandle(-11); if (GetConsoleMode(h, out m) && !SetConsoleMode(h, m | 5)) { Console.WriteLine("這個終端機太舊，畫不出來。請用 Windows Terminal，或試 claudetop --once。"); return 1; } }
+        if (Windows) { uint m; IntPtr h = GetStdHandle(-11); if (GetConsoleMode(h, out m) && !SetConsoleMode(h, m | 5)) { Console.WriteLine(Say("這個終端機太舊，畫不出來。請用 Windows Terminal，或試 claudetop --once。", "This terminal is too old to draw on. Use Windows Terminal, or try claudetop --once.")); return 1; } }
         var o = Console.OpenStandardOutput(); Action<string> send = delegate(string s) { var q = Encoding.UTF8.GetBytes(s); o.Write(q, 0, q.Length); o.Flush(); };
         try { Console.TreatControlCAsInput = true; } catch { }
         send("\x1b[?1049h\x1b[?25l\x1b[2J");
@@ -309,7 +344,7 @@ static class Top {
                 while (true) {
                     ConsoleKeyInfo k; lock (keys) { if (keys.Count == 0) break; k = keys.Dequeue(); } char c = char.ToLower(k.KeyChar);
                     if (c == 'q' || k.Key == ConsoleKey.Escape || k.Key == ConsoleKey.F10 || k.Key == ConsoleKey.C && (k.Modifiers & ConsoleModifiers.Control) != 0 || k.KeyChar == '\x3') return 0;
-                    if (c >= '1' && c <= '3') { view = c - '1'; scroll = 0; } else if (k.Key == ConsoleKey.Tab) { view = (view + 1) % 3; scroll = 0; } else if (c == 's') { pet = !pet; Keep(); } else if (c == 'w') { wide = !wide; Keep(); } else if (c == 'r') { AskUsage(true); scanned = DateTime.MinValue; read = DateTime.MinValue; }
+                    if (c >= '1' && c <= '3') { view = c - '1'; scroll = 0; } else if (k.Key == ConsoleKey.Tab) { view = (view + 1) % 3; scroll = 0; } else if (c == 's') { pet = !pet; Keep(); } else if (c == 'w') { wide = !wide; Keep(); } else if (c == 'l') { lang = English ? "zh" : "en"; Keep(); pulse = null; usageNote = ""; hot.Clear(); last.Clear(); scanned = procAt = read = DateTime.MinValue; } else if (c == 'r') { AskUsage(true); scanned = DateTime.MinValue; read = DateTime.MinValue; }
                     else if (k.Key == ConsoleKey.UpArrow || c == 'k') scroll--; else if (k.Key == ConsoleKey.DownArrow || c == 'j') scroll++; else if (k.Key == ConsoleKey.PageUp) scroll -= 10; else if (k.Key == ConsoleKey.PageDown) scroll += 10; else if (k.Key == ConsoleKey.Home) scroll = 0; else if (k.Key == ConsoleKey.End) scroll = rowsMax;
                 }
                 if ((DateTime.Now - read).TotalSeconds >= 1.9) { read = DateTime.Now; ReadAll(); }
