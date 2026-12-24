@@ -111,7 +111,7 @@ The board asks for full access because it reads files and runs programs. This is
 | Writes | The database of your own artifact: usage figures, renewal date, install log |
 
 - Nothing is sent to the author of this project.
-- The panel's typeface is downloaded from jsDelivr.
+- The panel brings the typeface for common characters with it. Only rarer ones are downloaded from jsDelivr.
 - Your board holds the names of your tasks, so **do not share your own artifact publicly**. Share this repository instead.
 
 ## Remove
@@ -133,6 +133,7 @@ board/
   orbs.js             the dotted-orb animation
   tray.cs.txt         the tray companion (C# 5, WinForms)
   top.cs.txt          claudetop (C# 5)
+  ui.woff2            the panel's typeface (common characters)
   round.ttf           the typeface of the tray popup
   capabilities.json   what the artifact has to declare
 install.ps1           the claudetop installer

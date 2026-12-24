@@ -9,7 +9,7 @@
 做成一個只有我看得到的新 artifact，標題是「Claude 狀態板」。
 
 1. 先取得專案（git clone），讀過 board/ 裡的檔案，確認內容沒有問題再建立。
-2. index.html 是首頁。orbs.js、tray.cs.txt、top.cs.txt、round.ttf 用原本的檔名一起放進去，不要改內容。
+2. index.html 是首頁。orbs.js、tray.cs.txt、top.cs.txt、round.ttf、ui.woff2 用原本的檔名一起放進去，不要改內容。
 3. board/capabilities.json 就是這個 artifact 要宣告的 capabilities。
    如果我的帳號沒有「Claude Code Remote」這個連接器，就拿掉 mcp 那一段，其他照舊。
 4. 完成後給我連結，並提醒我到 Claude 桌面版打開它，按頁面上的「安裝」。

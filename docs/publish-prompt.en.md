@@ -9,7 +9,7 @@ Take the board/ folder of the public GitHub repository https://github.com/Larrye
 and make it a new artifact that only I can see, titled "Claude 狀態板".
 
 1. Get the repository first (git clone). Read the files in board/ and check that nothing is wrong before you create anything.
-2. index.html is the home page. Include orbs.js, tray.cs.txt, top.cs.txt and round.ttf under the same names, unchanged.
+2. index.html is the home page. Include orbs.js, tray.cs.txt, top.cs.txt, round.ttf and ui.woff2 under the same names, unchanged.
 3. board/capabilities.json is the full set of capabilities this artifact has to declare.
    If my account has no "Claude Code Remote" connector, leave out the mcp part and keep the rest.
 4. When it is done, give me the link and remind me to open it in the Claude desktop app and press 安裝 (Install) on the page.

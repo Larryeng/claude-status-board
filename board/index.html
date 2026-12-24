@@ -5,7 +5,7 @@
 <title>Claude 狀態板</title>
 <meta name="claude:search" content="A small floating status board for Claude's work: how much of the five-hour and weekly limits is used, what is running now, which automations fire next, and what just finished. Installs as a desktop app that lives in the system tray: the icon shows the state, a click opens the panel above it, and a small companion keeps an icon there after the window is closed. The header turns solid orange while something is running and goes quiet when idle. Also called a status panel, activity monitor, task tracker or tray widget.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/chiron-goround-tc@5.3.2/index.css">
+<link rel="preload" href="ui.woff2" as="font" type="font/woff2" crossorigin>
 <script type="application/json" id="claude-artifacts-manifest">{"permissions":["overlay","menu-bar","shortcuts","notifications","full-access"]}</script>
 <!--
 How Claude reports live work to this board (collection "work", one document per conversation or task):
@@ -27,11 +27,12 @@ account/usage = { rows: [{ k: "five" | "week" | "week:<model>", pct, reset }], a
 Automations are not written here: the page reads them from the Claude Code Remote connector (list_triggers).
 -->
 <style>
+@font-face{font-family:"Status Round UI";src:url(ui.woff2) format("woff2");font-weight:500 800;font-display:swap}
 :root{color-scheme:light dark;--bg:light-dark(#faf9f5,#1f1e1d);--ink:light-dark(#1f1e1d,#f3f0e8);--mut:light-dark(#68625a,#aaa399);--line:light-dark(#e6e1d6,#393633);--tint:light-dark(#f7e4da,#3c2a22);--quiet:light-dark(#efebe1,#2a2826);--bad:light-dark(#b3261e,#ff9184);--link:light-dark(#a3482a,#eb9a7e);--o:#d97757;--on:#1d120d}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:600 14px/1.45 "Chiron GoRound TC Variable","Segoe UI Variable Text","Segoe UI","Microsoft JhengHei UI","PingFang TC","Noto Sans TC",system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--ink);font:600 14px/1.45 "Status Round UI","Chiron GoRound TC Variable","Segoe UI Variable Text","Segoe UI","Microsoft JhengHei UI","PingFang TC","Noto Sans TC",system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip}
 h1,h2,p,ul{margin:0;padding:0}ul{list-style:none}h2{font-size:15px;font-weight:800}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border-radius:8px}
 :focus-visible{outline:2px solid currentColor;outline-offset:-2px}
@@ -46,6 +47,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border
 </style>
 </head>
 <body data-mode="full" data-state="idle">
+<script>try{if(JSON.parse(localStorage["sb.mode"])==="mini"&&innerHeight<300)document.body.dataset.mode="mini"}catch{}</script>
 
 <style>
 #full{position:relative;display:flex;flex-direction:column;height:100%}
@@ -383,7 +385,7 @@ function render() {
   once("done", [autos.map(a => [a.id, a.ended, a.ok]), work, !!syncedAt, !!autoErr, new Date().toDateString()], past);
   document.getElementById("b-sync").classList.toggle("busy", pulling);
   $("sync").textContent = syncedAt ? `${hm(syncedAt)} 更新` : autoErr ? "更新失敗" : "更新中";
-  tray(state, act, nx, sum, limits.at ? (u5?.pct || 0) / 100 : null); mirror(); tick(); motion();
+  tray(state, act, nx, sum, limits.at ? (u5?.pct || 0) / 100 : null); mirror(); tick(); motion(); if (syncedAt || limits.at) later("snap", 2000, snapshot);
 }
 function strip() {
   const now = Date.now(), all = [];
@@ -426,7 +428,7 @@ function tick() {
 
 /* ---------- source 1: automations, read when one is due instead of on a fixed beat ---------- */
 const mcpP = claude.use("mcp").catch(() => null);
-let pulling = false, fails = 0;
+let pulling = false, fails = 0, pulled = false;
 const shape = t => {
   const r = t.last_run || {}, fired = ms(r.fired_at), ended = ms(r.finished_at), st = str(r.status, 60);
   return { id: str(t.id, 80), name: str(t.name, 80) || "未命名流程", cron: str(t.cron_expression, 120), next: ms(t.next_run_at) || ms(t.run_once_at), on: !!t.enabled && !t.suspension_reason, source: t.hearth_channel_id ? "duet" : "claude",
@@ -439,8 +441,8 @@ async function pull(byHand) {
     const got = []; let cursor;
     for (let i = 0; i < 4; i++) { const r = await mcp.callTool("Claude Code Remote", "list_triggers", cursor ? { limit: 100, cursor } : { limit: 100 }, { cache: false }), p = r.payload; got.push(...(p?.data || [])); cursor = p?.has_more && p.next_cursor; if (!cursor) break; }
     const was = new Map(autos.map(a => [a.id, a])); autos = got.map(shape);
-    if (syncedAt) for (const a of autos) { const b = was.get(a.id); if (a.ended && b && b.ended !== a.ended) { cheer(a.ok !== false); note(a.ok === false ? `${a.name}：執行失敗` : `${a.name}：完成，花了 ${span(a.ended - a.fired)}`); } }
-    syncedAt = Date.now(); autoErr = null; fails = 0;
+    if (pulled) for (const a of autos) { const b = was.get(a.id); if (a.ended && b && b.ended !== a.ended) { cheer(a.ok !== false); note(a.ok === false ? `${a.name}：執行失敗` : `${a.name}：完成，花了 ${span(a.ended - a.fired)}`); } }
+    syncedAt = Date.now(); pulled = true; autoErr = null; fails = 0;
   } catch (e) { const c = e?.code || "upstream_error"; fails++; if (fails > 1 || !e?.retryable) autoErr = c; if (/reauth|not_connected|approval|consent|policy|manifest/.test(c)) autos = []; }
   pulling = false; render(); plan();
 }
@@ -471,7 +473,7 @@ claude.use("db").catch(() => null).then(d => {
 });
 
 /* ---------- source 3: Claude Code on this computer, off until switched on ---------- */
-let codeFull = 0, codeHot = new Map();
+let codeFull = 0, codeHot = new Map(), codeCold = new Map();
 const TOOL = { Bash: "執行指令", Edit: "修改檔案", Write: "寫檔案", MultiEdit: "修改檔案", NotebookEdit: "修改筆記本", Read: "讀檔案", Grep: "搜尋程式碼", Glob: "找檔案", WebFetch: "讀網頁", WebSearch: "上網查資料", Task: "交給子代理", Agent: "交給子代理" };
 function readLog(text) {
   let step = "", title = "", over = false, busy = false, cwd = "", start = 0; const L = text.trimEnd().split("\n");
@@ -487,7 +489,11 @@ async function code() {
   stop("code"); if (!inApp || !store.get("code", false)) { if (local.length) { local = []; render(); } return; }
   const root = "~/.claude/projects", n = Date.now(), fs = desk.fs;
   try {
-    if (n - codeFull > (document.hidden ? 45e3 : 2e4)) { codeFull = n; for (const d of await fs.readdir(root)) if (d.isDirectory) for (const f of await fs.readdir(`${root}/${d.name}`)) if (f.isFile && f.name.endsWith(".jsonl")) { const p = `${root}/${d.name}/${f.name}`; if (!codeHot.has(p)) { const s = await fs.stat(p); if (n - s.mtimeMs < 36e5) codeHot.set(p, { m: 0 }); } } }
+    if (n - codeFull > (document.hidden ? 45e3 : 2e4)) {
+      codeFull = n; const dirs = (await fs.readdir(root)).filter(d => d.isDirectory).map(d => `${root}/${d.name}`), lists = await Promise.all(dirs.map(d => fs.readdir(d).then(l => l.filter(f => f.isFile && f.name.endsWith(".jsonl")).map(f => `${d}/${f.name}`), () => [])));
+      const look = lists.flat().filter(p => !codeHot.has(p) && !(codeCold.get(p) > n));
+      for (let i = 0; i < look.length; i += 24) await Promise.all(look.slice(i, i + 24).map(async p => { const s = await fs.stat(p).catch(() => null); if (!s) return; const age = n - s.mtimeMs; if (age < 36e5) { codeCold.delete(p); codeHot.set(p, { m: 0 }); } else codeCold.set(p, n + Math.min(12e4, age / 500)); }));
+    }
     const out = [];
     for (const [p, h] of codeHot) {
       const s = await fs.stat(p).catch(() => null); if (!s || n - s.mtimeMs > 36e5) { codeHot.delete(p); continue; }
@@ -590,13 +596,14 @@ $("p-date").oninput = e => store.set("planDraft", e.target.value);
 $("pform").onsubmit = async e => { e.preventDefault(); const v = { renews: $("p-date").value, cycle: $("p-cycle").value, plan: plan2?.plan || "Pro" }; try { if (!db) throw 0; await db.doc("account/plan").set(v); plan2 = v; store.set("planDraft", ""); $("pform").hidden = true; render(); } catch { $("p-text").textContent = "沒有存成功，請再按一次儲存。"; } };
 
 /* ---------- the companion: a small Windows program that shows the icon while this window is closed ---------- */
-const KEEP = "1", FONT = 3581472, diag = {}; let tie = null, keepErr = "", keepBusy = false, mirrored = "", homeDir = "";
+const KEEP = "2", FONT = 3581472, diag = {}; let tie = null, keepErr = "", keepBusy = false, mirrored = "", homeDir = "";
 /* never under AppData: Claude is a packaged app, and Windows keeps what it writes there in a private copy that the shell cannot open */
 const keepDir = () => homeDir + "\\.claude-board", keepExe = () => keepDir() + "\\ClaudeBoardTray.exe";
 const tell = o => { Object.assign(diag, o); later("diag", 3000, () => db?.doc("account/diag").set({ ...diag, at: new Date().toISOString() }).catch(() => {})); };
+let coming = {};
 function mirror() {
   if (!fullOk || !homeDir || !tie && !store.get("cli", false)) return;
-  const now = Date.now(), next = autos.filter(a => a.on).flatMap(a => (a.cron ? fires(a.cron, now, 7) : a.next > now ? [a.next] : []).map(t => ({ t, name: a.name }))).sort((a, b) => a.t - b.t).slice(0, 200), du = duetNow();
+  const now = Date.now(), key = syncedAt + "/" + Math.floor(now / 3e5), next = coming.key === key ? coming.list : autos.filter(a => a.on).flatMap(a => (a.cron ? fires(a.cron, now, 7) : a.next > now ? [a.next] : []).map(t => ({ t, name: a.name }))).sort((a, b) => a.t - b.t).slice(0, 200), du = duetNow(); coming = { key, list: next };
   const body = JSON.stringify({ usageAt: limits.at, rows: limits.rows, next, renew: renewal(), duet: du ? { used: du.used, total: du.total, reset: du.reset, at: du.at } : null,
     jobs: [...work.filter(w => (w.status === "running" || w.status === "waiting") && now - w.updated < SILENT).map(w => ({ id: w.id, title: w.title, step: w.step, source: w.source, status: w.status, start: w.start, done: w.done, total: w.total })), ...autos.filter(a => a.live).map(a => ({ id: a.id, title: a.name, step: "排程執行中", source: a.source, status: "running", start: a.fired, auto: true }))],
     past: [...autos.filter(a => a.ended).map(a => ({ title: a.name, source: a.source, end: a.ended, took: a.ended - a.fired, ok: a.ok !== false })), ...work.filter(w => w.status === "done" || w.status === "failed").map(w => ({ title: w.title, source: w.source, end: w.updated, took: w.updated - w.start, ok: w.status === "done" }))].sort((a, b) => b.end - a.end).slice(0, 10) });
@@ -608,8 +615,8 @@ async function keep() {
   try {
     if (await desk.os.platform() !== "win32") throw Error("只支援 Windows");
     homeDir ||= await desk.os.homedir(); const dir = keepDir(), exe = keepExe(), fs = desk.fs, run = (c, t = 6e4) => desk.childProcess.exec(c, { cwd: dir, timeout: t });
-    await fs.mkdir(dir, { recursive: true }); await fs.rm(dir + "\\remove.flag", { force: true }).catch(() => {});
-    tell({ resident: (await fs.readFile(dir + "\\resident.txt", "utf8").catch(() => "never took over")).slice(0, 60) }); const have = await fs.exists(exe) && (await fs.readFile(dir + "\\version.txt", "utf8").catch(() => "")).trim() === KEEP;
+    const read = f => fs.readFile(dir + "\\" + f, "utf8").catch(() => ""), [built, ver, last, err] = await Promise.all([fs.exists(exe), read("version.txt"), read("resident.txt"), read("error.txt"), fs.rm(dir + "\\remove.flag", { force: true }).catch(() => {})]), have = built && ver.trim() === KEEP;
+    tell({ resident: (last || "never took over").slice(0, 60), lastError: (err || "none").slice(0, 300) }); if (!have) await fs.mkdir(dir, { recursive: true });
     let go = exe;
     if (!have) {                                                         // the old companion stays up until the new one is built and takes over by itself
       const src = await fetch("tray.cs.txt").then(r => r.ok ? r.text() : Promise.reject(Error("讀不到程式原始碼")));
@@ -622,16 +629,18 @@ async function keep() {
         if (!done) throw Error("編譯沒有成功"); go = exe;
       }
     }
-    await run(`explorer.exe "${go}"`, 15e3).catch(() => {});            // started by the Windows shell, so it outlives this window
+    const launch = () => run(`explorer.exe "${go}"`, 15e3).catch(() => {});  // started by the Windows shell, so it outlives this window
+    if (!have) await launch();
     const born = Date.now(), p = desk.childProcess.spawn(go, ["--link"], { cwd: dir }); tie = p; let heard = "";
     const up = await new Promise(done => {
       p.stdout.on("data", d => { heard += d; tell({ link: heard.trim().replace(/\s+/g, " ").slice(0, 80) }); const m = /resident (yes|no)/.exec(heard); if (m) done(m[1] === "yes"); });
       p.on("error", e => { tie = null; tell({ link: "error " + String(e?.message).slice(0, 200) }); done(false); });
       p.on("exit", c => { tie = null; tell({ link: `${heard.trim()} exit ${c} after ${Date.now() - born} ms` }); done(false); });
+      if (have) later("launch", 1200, launch);                            // it answers at once when it is running
       later("up", 3e4, () => done(false));
     });
-    if (!up) throw Error("Windows 沒有把常駐程式啟動起來");
-    mirrored = ""; tell({ keep: "running", version: KEEP, lastError: (await fs.readFile(dir + "\\error.txt", "utf8").catch(() => "none")).slice(0, 300) }); if (!have) keepCard(true);
+    stop("launch"); if (!up) throw Error("Windows 沒有把常駐程式啟動起來");
+    mirrored = ""; tell({ keep: "running", version: KEEP }); if (!have) keepCard(true);
     sendFace(dir, exe, run);
   } catch (e) { keepErr = String(e?.message || e).slice(0, 200); tell({ keep: keepErr }); keepCard(false); }
   keepBusy = false; render();
@@ -649,7 +658,7 @@ async function sendFace(dir, exe, run) {
   } catch (e) { tell({ face: `failed at ${i}: ` + String(e?.message || e).slice(0, 160) }); }
 }
 /* ---------- claudetop: the board for a terminal, one small program next to claude.exe ---------- */
-const CLI = "2"; let cliBusy = false;
+const CLI = "3"; let cliBusy = false;
 function cliRow(say, bad) { const on = store.get("cli", false), b = $("s-cli"); b.disabled = cliBusy; b.textContent = cliBusy ? "處理中" : on ? "移除" : "安裝"; b.style.cssText = on ? "background:var(--quiet);color:var(--ink)" : ""; $("s-cli-say").textContent = say || (on ? "已安裝，打開終端機輸入 claudetop，按 q 離開" : "裝好後在終端機打 claudetop 就能全螢幕監看，按 q 離開"); $("s-cli-say").classList.toggle("err", !!bad); }
 async function cli(pressed) {
   if (cliBusy || !fullOk && !pressed || !pressed && !store.get("cli", false)) return;
@@ -661,8 +670,10 @@ async function cli(pressed) {
     if (off) { await fs.rm(exe, { force: true }); await fs.rm(mark, { force: true }).catch(() => {}); store.set("cli", false); tell({ cli: "removed" }); }
     else {
       if (await fs.exists(exe) && !await fs.exists(mark)) throw Error("這台電腦已經有另一個 claudetop，沒有動它");
+      const [there, made] = await Promise.all([fs.exists(exe), fs.readFile(mark, "utf8").catch(() => "")]), old = !there || made.trim() !== CLI;
+      if (!old && !pressed && store.get("cliPath", false)) { cliBusy = false; return cliRow(); }
       await fs.rm(exe + ".old", { force: true }).catch(() => {});
-      if (!await fs.exists(exe) || (await fs.readFile(mark, "utf8").catch(() => "")).trim() !== CLI) {
+      if (old) {
         const src = await fetch("top.cs.txt").then(r => r.ok ? r.text() : Promise.reject(Error("讀不到程式原始碼"))); let out = null;
         await fs.mkdir(dir, { recursive: true }); await fs.mkdir(bin, { recursive: true }); await fs.writeFile(dir + "\\top.cs", src, "utf8");
         for (const bits of ["Framework64", "Framework"]) { out = await run(`"%WINDIR%\\Microsoft.NET\\${bits}\\v4.0.30319\\csc.exe" /nologo /codepage:65001 /optimize+ /r:System.Core.dll /r:System.Web.Extensions.dll /out:claudetop.new.exe top.cs`); if (out.code === 0) break; }
@@ -670,7 +681,7 @@ async function cli(pressed) {
         if (await fs.exists(exe)) await fs.rename(exe, exe + ".old");      // Windows lets a running program be renamed, not overwritten
         await fs.copyFile(dir + "\\claudetop.new.exe", exe); await fs.rm(dir + "\\claudetop.new.exe", { force: true }).catch(() => {}); await fs.writeFile(mark, CLI, "utf8");
       }
-      store.set("cli", true); const found = (await run("where claudetop")).code === 0; mirrored = ""; mirror(); tell({ cli: found ? "on path" : "not on path" });
+      store.set("cli", true); const found = (await run("where claudetop")).code === 0; store.set("cliPath", found); mirrored = ""; mirror(); tell({ cli: found ? "on path" : "not on path" });
       if (!found) say = `已安裝，但還要做一次設定：在終端機輸入 ${exe} --add-path，重開終端機後就能直接打 claudetop`;
     }
   } catch (e) { bad = true; say = (off ? "移除不了，先關掉正在跑的 claudetop：" : "沒有裝好：") + String(e?.message || e).slice(0, 160); tell({ cli: say }); }
@@ -752,16 +763,14 @@ async function dress() {
   const st = await desk.permissions.state();
   if (st["menu-bar"] === "granted") { trayOn = true; traySig = ""; }
   if (st.shortcuts === "granted" && store.get("key", false)) desk.globalShortcut.register("Alt+Shift+S", flip).catch(() => {});
-  if (st["full-access"] === "granted" && store.get("usage", false) && store.get("code", null) === null) { store.set("code", true); $("s-code").checked = true; }
-  tell({ watchCode: store.get("code", false) });
-  if (st["full-access"] === "granted" && store.get("code", false)) code();
-  fullOk = st["full-access"] === "granted"; tell({ perms: Object.entries(st).map(x => x.join(":")).join(" ") }); if (fullOk) keep().then(() => cli()); if (fullOk && store.get("usage", false)) usage(); else meters();
+  fullOk = st["full-access"] === "granted"; tell({ perms: Object.entries(st).map(x => x.join(":")).join(" ") }); meters();
   if (st.overlay === "granted") {
     let bg = store.get("bg", ""); if (!bg) store.set("bg", bg = matchMedia("(prefers-color-scheme:dark)").matches ? "#1f1e1d" : "#faf9f5");
     const r = await desk.window.setOptions({ frame: false, dragHeight: 0, alwaysOnTop: store.get("pin", true), hasShadow: true, roundedCorners: true, resizable: true, maximizable: false, fullscreenable: false, backgroundColor: bg, width: 400, height: 640, minWidth: 280, minHeight: 52 }).catch(() => null);
     if (r?.reloading) return; pending = r?.applied === "next_open";
     if (!pending && !placed) { placed = true; document.body.dataset.mode = store.get("mode", "full"); if (store.get("docked", false)) mode(document.body.dataset.mode); else { store.set("docked", true); dock(); } }
   }
+  later("services", booted ? 0 : 500, services); booted = true;
   const ask = wants().filter(p => st[p] === "prompt"), no = ["overlay", "menu-bar"].filter(p => st[p] === "denied"), c = $("setup");
   c.hidden = !ask.length && !no.length;
   if (!c.hidden) {
@@ -773,9 +782,16 @@ async function dress() {
   if (c.hidden && trayOn && !store.get("keep", false) && !store.get("keepNo", false)) keepCard(false);
   render();
 }
+let booted = false;
+function services() {
+  if (!fullOk) return;
+  if (store.get("usage", false) && store.get("code", null) === null) { store.set("code", true); $("s-code").checked = true; }
+  const old = Date.now() - limits.at; if (store.get("usage", false)) if (old > 12e4) usage(); else later("usage", 12e4 - old, usage);
+  code(); keep().then(() => cli()); tell({ watchCode: store.get("code", false), uiFont: [...document.fonts].find(f => f.family.includes("Status Round"))?.status || "missing", openMs: Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime || 0) });
+}
 async function asApp() {
   inApp = true; document.documentElement.classList.add("app"); for (const b of document.querySelectorAll(".app-only")) b.hidden = false;
-  desk.app.dock.setIcon(appIcon()).catch(() => {});
+  setTimeout(() => desk.app.dock.setIcon(appIcon()).catch(() => {}), 1500);
   $("mini").onpointermove = () => { if (restAt - Date.now() < REST - 1000) wake(); };
   $("b-mini").onclick = () => mode("mini"); $("m-open").onclick = $("m-up").onclick = () => mode("full");
   $("b-hide").onclick = $("m-hide").onclick = tuck;
@@ -808,6 +824,19 @@ async function asPage() {
 }
 claude.use("desktop").catch(() => null).then(d => { desk = d; return d?.fs ? asApp() : asPage(); }).catch(console.error);
 
+/* ---------- opening: what was known last time is shown at once, then replaced as fresh data arrives ---------- */
+let snapped = "";
+function snapshot() { const o = { autos, syncedAt, limits, split, work: work.slice(0, 12), duet, promo, plan2 }, t = JSON.stringify(o); if (t !== snapped) { snapped = t; store.set("snap", { ...o, at: Date.now() }); } }
+{
+  const o = store.get("snap", null), n = Date.now();
+  if (o && n - o.at < 1728e5) {
+    autos = (o.autos || []).map(a => ({ ...a, live: false })); syncedAt = o.syncedAt || 0; limits = o.limits?.rows ? o.limits : limits; split = o.split || []; duet = o.duet || null; promo = o.promo || null; plan2 = o.plan2 || null;
+    work = (o.work || []).filter(w => w.status === "done" || w.status === "failed" || n - w.updated < 6e5);
+  }
+}
+render();
+setTimeout(() => { const l = el("link"); l.rel = "stylesheet"; l.href = "https://cdn.jsdelivr.net/npm/@fontsource-variable/chiron-goround-tc@5.3.2/index.css"; document.head.append(l); }, 700);
+
 /* ---------- wiring ---------- */
 $("b-sync").onclick = () => { drawn.list = ""; pull(true); usage(); };
 $("tabs").onclick = e => { const f = e.target.dataset?.f; if (!f) return; filter = f; for (const b of $("tabs").children) b.setAttribute("aria-pressed", b.dataset.f === f); render(); };
@@ -815,7 +844,7 @@ document.addEventListener("visibilitychange", () => {
   document.body.classList.toggle("still", document.hidden);
   if (document.hidden) { clearTimeout(clockId); return; }
   wake();
-  if (inApp && !calm.matches) $("full").animate([{ transform: "translateY(18px)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 190, easing: "cubic-bezier(.2,.8,.3,1)" });
+  if (inApp && !calm.matches) $("full").animate([{ transform: "translateY(10px)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 130, easing: "cubic-bezier(.2,.8,.3,1)" });
   if (pending && inApp) { pending = placed = false; dress(); }
   if (Date.now() - syncedAt > 6e4 && !autoErr) pull(); else plan();
   render(); if (inApp) { keep(); code(); if (Date.now() - limits.at > 12e4) usage(); }

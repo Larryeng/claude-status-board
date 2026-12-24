@@ -27,7 +27,7 @@ static class Program {
     public const string Link = "Local\\ClaudeBoard.Link", One = "Local\\ClaudeBoard.Resident", Quit = "Local\\ClaudeBoard.Quit", Linked = "Local\\ClaudeBoard.Linked";
     public static readonly string Dir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
 
-    public const string Version = "1";                                    // the same as KEEP in the board's page
+    public const string Version = "2";                                    // the same as KEEP in the board's page
     static string At(string name) { return Path.Combine(Dir, name); }
     static string Read(string name) { try { return File.ReadAllText(At(name)).Trim(); } catch { return ""; } }
     static void Write(string name, string text) { try { File.WriteAllText(At(name), text); } catch { } }
@@ -129,7 +129,7 @@ class Resident : ApplicationContext {
     readonly NotifyIcon tray = new NotifyIcon();
     readonly Control ui = new Control();
     readonly Board board = new Board();
-    readonly System.Windows.Forms.Timer clock = new System.Windows.Forms.Timer();
+    readonly System.Windows.Forms.Timer clock = new System.Windows.Forms.Timer(), warm = new System.Windows.Forms.Timer();
     readonly Flyout fly;
     readonly string state = Path.Combine(Program.Dir, "state.json"), usage = Path.Combine(Program.Dir, "usage.json");
     readonly ToolStripMenuItem auto = new ToolStripMenuItem("開機時自動啟動");
@@ -153,6 +153,7 @@ class Resident : ApplicationContext {
         board.Load(usage); board.Load(state);
         try { watch = new FileSystemWatcher(Program.Dir, "state.json"); FileSystemEventHandler on = delegate { Later(delegate { board.Load(state); Refresh(); }); }; watch.Changed += on; watch.Created += on; watch.Renamed += delegate { Later(delegate { board.Load(state); Refresh(); }); }; watch.EnableRaisingEvents = true; } catch { }
         clock.Interval = 30000; clock.Tick += delegate { Refresh(); if (!covered && (DateTime.Now - board.UsageAt).TotalMinutes > 10) ReadUsage(); }; clock.Start();
+        warm.Interval = 1500; warm.Tick += delegate { warm.Stop(); Flyout.Face(); };      // so that the first click finds the typeface ready
         Start(WatchLink); Start(WatchQuit);
     }
     static void Start(ThreadStart f) { var t = new Thread(f); t.IsBackground = true; t.Start(); }
@@ -178,7 +179,7 @@ class Resident : ApplicationContext {
     }
     void WatchQuit() { using (var q = new EventWaitHandle(false, EventResetMode.AutoReset, Program.Quit)) { q.WaitOne(); Later(End); } }
 
-    void Cover(bool on) { covered = on; try { File.WriteAllText(Path.Combine(Program.Dir, "resident.txt"), (on ? "behind " : "shown ") + DateTime.UtcNow.ToString("o")); } catch { } if (on) { fly.Hide(); tray.Visible = false; } else { Refresh(); tray.Visible = true; if ((DateTime.Now - board.UsageAt).TotalMinutes > 2) ReadUsage(); } }
+    void Cover(bool on) { covered = on; try { File.WriteAllText(Path.Combine(Program.Dir, "resident.txt"), (on ? "behind " : "shown ") + DateTime.UtcNow.ToString("o")); } catch { } if (on) { fly.Hide(); tray.Visible = false; } else { Refresh(); tray.Visible = true; warm.Start(); if ((DateTime.Now - board.UsageAt).TotalMinutes > 2) ReadUsage(); } }
     void Refresh() {
         if (covered) return;
         var five = board.Of("five"); var week = board.Of("week"); var next = board.Upcoming(0);
@@ -214,11 +215,16 @@ class Resident : ApplicationContext {
         });
     }
 
+    // The board takes a few seconds to start, so the panel stays and says so until the board's window links or a while has passed.
+    string shortcut;
     void OpenBoard() {
-        fly.Hide();
-        foreach (string root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.Programs), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) })
-            try { foreach (string f in Directory.GetFiles(root, "*.lnk", SearchOption.AllDirectories)) if (Path.GetFileName(f).Contains("狀態板")) { Process.Start(f); return; } } catch { }
-        tray.ShowBalloonTip(4000, "找不到狀態板的捷徑", "請從 Claude 桌面版的 File > Apps 打開。", ToolTipIcon.Info);
+        if (shortcut == null || !File.Exists(shortcut)) {
+            shortcut = null;
+            foreach (string root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.Programs), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) })
+                try { foreach (string f in Directory.GetFiles(root, "*狀態板*.lnk", SearchOption.AllDirectories)) { shortcut = f; break; } if (shortcut != null) break; } catch { }
+        }
+        if (shortcut == null) { fly.Hide(); tray.ShowBalloonTip(4000, "找不到狀態板的捷徑", "請從 Claude 桌面版的 File > Apps 打開。", ToolTipIcon.Info); return; }
+        string go = shortcut; fly.Opening(); Start(delegate { try { Process.Start(go); } catch { shortcut = null; } });
     }
     static object RunValue() { try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey)) return k == null ? null : k.GetValue(RunName); } catch { return null; } }
     static void SetRun(bool on) { try { using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey)) { if (on) k.SetValue(RunName, "\"" + Assembly.GetExecutingAssembly().Location + "\""); else k.DeleteValue(RunName, false); } } catch { } }
@@ -253,17 +259,20 @@ static class Usage {
 // The small panel above the icon. No taskbar button; it goes away with a click anywhere else.
 class Flyout : Form {
     readonly Board b; readonly MethodInvoker open; readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer();
-    float s = 1, grow; DateTime gone = DateTime.MinValue; RectangleF button; bool hot;
+    float s = 1, grow; DateTime gone = DateTime.MinValue; RectangleF button; bool hot, opening; readonly System.Windows.Forms.Timer patience = new System.Windows.Forms.Timer();
     static readonly Color Bg = Color.FromArgb(31, 30, 29), Ink = Color.FromArgb(243, 240, 232), Mut = Color.FromArgb(170, 163, 153), Line = Color.FromArgb(57, 54, 51), Orange = Color.FromArgb(217, 119, 87), Bad = Color.FromArgb(255, 145, 132);
 
     public Flyout(Board board, MethodInvoker openBoard) {
         b = board; open = openBoard; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; StartPosition = FormStartPosition.Manual; BackColor = Bg; DoubleBuffered = true; AutoScaleMode = AutoScaleMode.None;
         anim.Interval = 16; anim.Tick += delegate { grow = Math.Min(1, grow + .07f); if (grow >= 1) anim.Stop(); Invalidate(); };
+        patience.Interval = 12000; patience.Tick += delegate { opening = false; patience.Stop(); Invalidate(); };
+        VisibleChanged += delegate { if (!Visible) { opening = false; patience.Stop(); } };
         Deactivate += delegate { Hide(); gone = DateTime.Now; };
         MouseMove += delegate(object o, MouseEventArgs e) { bool h = button.Contains(e.Location); if (h != hot) { hot = h; Cursor = h ? Cursors.Hand : Cursors.Default; Invalidate(); } };
-        MouseClick += delegate(object o, MouseEventArgs e) { if (button.Contains(e.Location)) open(); };
+        MouseClick += delegate(object o, MouseEventArgs e) { if (button.Contains(e.Location) && !opening) open(); };
     }
     protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x80; p.ClassStyle |= 0x20000; return p; } }   // tool window, drop shadow
+    public void Opening() { if (!Visible) return; opening = true; patience.Stop(); patience.Start(); Refresh(); }
     public void Toggle() {
         if (Visible) { Hide(); return; }
         if ((DateTime.Now - gone).TotalMilliseconds < 250) return;       // the click that closed it
@@ -290,8 +299,8 @@ class Flyout : Form {
         int n = Rows();
         if (n > 0) { using (var p = new Pen(Line, Math.Max(1, s))) g.DrawLine(p, 16 * s, (y + 2) * s, (W - 16) * s, (y + 2) * s); T(g, "接下來", text, Ink, 16, y + 11, 200, false); y += 37; for (int i = 0; i < n; i++) { var x = b.Upcoming(i); T(g, x.Name, text, Ink, 16, y, W - 32 - 92, false); T(g, Clock(x.At), text, Mut, W - 106, y, 90, true); y += 27; } }
         button = new RectangleF(16 * s, (y + 8) * s, (W - 32) * s, 40 * s);
-        using (var p = Round(button, 10 * s)) using (var f = new SolidBrush(hot ? Color.FromArgb(232, 135, 103) : Orange)) g.FillPath(f, p);
-        using (var f = F("打開完整面板", text)) using (var q = Set(StringAlignment.Center)) using (var k = new SolidBrush(Color.FromArgb(29, 18, 13))) g.DrawString("打開完整面板", f, k, button, q);
+        using (var p = Round(button, 10 * s)) using (var f = new SolidBrush(opening ? Color.FromArgb(150, 92, 72) : hot ? Color.FromArgb(232, 135, 103) : Orange)) g.FillPath(f, p);
+        string label = opening ? "正在打開…" : "打開完整面板"; using (var f = F(label, text)) using (var q = Set(StringAlignment.Center)) using (var k = new SolidBrush(Color.FromArgb(29, 18, 13))) g.DrawString(label, f, k, button, q);
     }
     // The board's own rounded face, read from round.ttf the first time the panel opens. A line with a character it lacks is set whole in the Windows face.
     static PrivateFontCollection own; static FontFamily round; static DateTime faceAt = DateTime.MinValue; static readonly HashSet<char> has = new HashSet<char>();

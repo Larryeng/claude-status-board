@@ -97,7 +97,7 @@ Windows 是中文時顯示中文，其他語言顯示英文。只想換這一次
 | 寫 | 你自己那份 artifact 的資料庫：用量數字、續約日、安裝紀錄 |
 
 - 沒有任何資料會送到這個專案的作者。
-- 面板的字型從 jsDelivr 下載。
+- 常用字的字型放在專案裡，少見的字才從 jsDelivr 下載。
 - 你的狀態板裡有工作名稱和排程名稱，**不要把自己的 artifact 公開分享**。想推薦給別人，請分享這個專案。
 
 ## 移除
@@ -136,6 +136,7 @@ board/
   orbs.js             點陣球動畫
   tray.cs.txt         系統匣常駐程式（C# 5，WinForms）
   top.cs.txt          claudetop（C# 5）
+  ui.woff2            面板用的圓體字（常用字）
   round.ttf           彈出框用的圓體字
   capabilities.json   artifact 要宣告的功能
 install.ps1           claudetop 的安裝腳本

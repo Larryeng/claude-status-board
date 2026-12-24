@@ -23,7 +23,7 @@ class Proc { public int Pid; public string Kind; public double Cpu; public long 
 class Log { public long Stamp = -1; public string Title = "", Step = "", Cwd = "", LastStep = ""; public bool Over, Busy; public DateTime Start; }
 
 static class Top {
-    public const string Version = "2";
+    public const string Version = "3";
     static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Shared = Path.Combine(Home, ".claude-board"), Projects = Path.Combine(Path.Combine(Home, ".claude"), "projects");
     static readonly bool Windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
 
@@ -211,11 +211,13 @@ static class Top {
 
     // ---------- programs ----------
     static readonly Dictionary<int, Proc> last = new Dictionary<int, Proc>(); static DateTime procAt = DateTime.MinValue;
+    static readonly string[] Mine = { "claude", "ClaudeBoardTray", "claudetop" };
     static void ReadProcs() {
         DateTime n = DateTime.UtcNow; double gap = (n - procAt).TotalSeconds; if (gap < 1.8) return; procAt = n; var now = new List<Proc>();
-        foreach (string name in new[] { "claude", "ClaudeBoardTray", "claudetop" }) foreach (var p in Process.GetProcessesByName(name)) using (p) try {
+        foreach (var p in Process.GetProcesses()) using (p) try {
+            string name = p.ProcessName; if (Array.FindIndex(Mine, m => string.Equals(m, name, StringComparison.OrdinalIgnoreCase)) < 0) continue; name = name.ToLowerInvariant();
             Proc q; bool known = last.TryGetValue(p.Id, out q); TimeSpan used = p.TotalProcessorTime;
-            if (!known) { string kind = name == "claudetop" ? "claudetop" : name == "ClaudeBoardTray" ? Say("狀態板常駐程式", "Status board tray icon") : "Claude"; if (name == "claude") try { string f = p.MainModule.FileName; kind = f.IndexOf("WindowsApps", StringComparison.OrdinalIgnoreCase) >= 0 || f.IndexOf("AnthropicClaude", StringComparison.OrdinalIgnoreCase) >= 0 ? Say("Claude 桌面版", "Claude Desktop") : "Claude Code"; } catch { } q = new Proc { Pid = p.Id, Kind = kind, Start = p.StartTime }; }
+            if (!known) { string kind = name == "claudetop" ? "claudetop" : name == "claudeboardtray" ? Say("狀態板常駐程式", "Status board tray icon") : "Claude"; if (name == "claude") try { string f = p.MainModule.FileName; kind = f.IndexOf("WindowsApps", StringComparison.OrdinalIgnoreCase) >= 0 || f.IndexOf("AnthropicClaude", StringComparison.OrdinalIgnoreCase) >= 0 ? Say("Claude 桌面版", "Claude Desktop") : "Claude Code"; } catch { } q = new Proc { Pid = p.Id, Kind = kind, Start = p.StartTime }; }
             else q.Cpu = Math.Max(0, (used - q.Used).TotalSeconds / gap / Environment.ProcessorCount * 100);
             q.Used = used; q.Mem = p.WorkingSet64; now.Add(q);
         } catch { }
@@ -339,7 +341,7 @@ static class Top {
         send("\x1b[?1049h\x1b[?25l\x1b[2J");
         try {
             var reader = new Thread(delegate() { try { while (true) { var k = Console.ReadKey(true); lock (keys) keys.Enqueue(k); Wake.Set(); } } catch { } }); reader.IsBackground = true; reader.Start();
-            string[] shown = new string[0]; int w0 = 0, h0 = 0; DateTime read = DateTime.MinValue;
+            string[] shown = new string[0]; int w0 = 0, h0 = 0; DateTime read = DateTime.MinValue; int stage = 0;
             while (true) {
                 while (true) {
                     ConsoleKeyInfo k; lock (keys) { if (keys.Count == 0) break; k = keys.Dequeue(); } char c = char.ToLower(k.KeyChar);
@@ -347,11 +349,13 @@ static class Top {
                     if (c >= '1' && c <= '3') { view = c - '1'; scroll = 0; } else if (k.Key == ConsoleKey.Tab) { view = (view + 1) % 3; scroll = 0; } else if (c == 's') { pet = !pet; Keep(); } else if (c == 'w') { wide = !wide; Keep(); } else if (c == 'l') { lang = English ? "zh" : "en"; Keep(); pulse = null; usageNote = ""; hot.Clear(); last.Clear(); scanned = procAt = read = DateTime.MinValue; } else if (c == 'r') { AskUsage(true); scanned = DateTime.MinValue; read = DateTime.MinValue; }
                     else if (k.Key == ConsoleKey.UpArrow || c == 'k') scroll--; else if (k.Key == ConsoleKey.DownArrow || c == 'j') scroll++; else if (k.Key == ConsoleKey.PageUp) scroll -= 10; else if (k.Key == ConsoleKey.PageDown) scroll += 10; else if (k.Key == ConsoleKey.Home) scroll = 0; else if (k.Key == ConsoleKey.End) scroll = rowsMax;
                 }
-                if ((DateTime.Now - read).TotalSeconds >= 1.9) { read = DateTime.Now; ReadAll(); }
+                if (stage == 0) { ReadBoard(); stage = 1; } else if (stage == 1) { ReadCode(); AskUsage(false); stage = 2; } else if (stage == 2) { ReadProcs(); stage = 3; read = DateTime.Now; }
+                else if ((DateTime.Now - read).TotalSeconds >= 1.9) { read = DateTime.Now; ReadAll(); }
                 int W = 80, H = 24; try { W = Math.Max(20, Console.WindowWidth); H = Math.Max(8, Console.WindowHeight); } catch { }
                 var rows = Draw(W, H); var b = new StringBuilder("\x1b[?2026h"); if (W != w0 || H != h0) { b.Append(Off + "\x1b[2J"); shown = new string[H]; w0 = W; h0 = H; }
                 bool any = false; for (int i = 0; i < H && i < rows.Count; i++) { string s = rows[i].ToString(); if (s == shown[i]) continue; shown[i] = s; any = true; b.Append("\x1b[").Append(i + 1).Append(";1H").Append(rows[i].End()).Append(s); }
                 if (any) send(b.Append(Off + "\x1b[?2026l").ToString());
+                if (stage < 3) continue;
                 Wake.WaitOne(Mood(Jobs()) == "idle" || !pet || H < 25 ? 1000 : 400);
             }
         } finally { send(Off + "\x1b[?25h\x1b[?1049l"); }
