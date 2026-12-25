@@ -1,4 +1,4 @@
-// Claude 狀態板 常駐程式. Shows a tray icon while the status board's own window is closed.
+// Claude Status Board (Claude 狀態板), the companion program. Shows a tray icon while the status board's own window is closed.
 // Built on this computer with the C# 5 compiler that ships with Windows; no packages, no network calls of its own.
 //   ClaudeBoardTray.exe                resident: one copy, holds the tray icon
 //   ClaudeBoardTray.exe --link         held open by the board's window; when it ends, the resident takes over
@@ -27,7 +27,11 @@ static class Program {
     public const string Link = "Local\\ClaudeBoard.Link", One = "Local\\ClaudeBoard.Resident", Quit = "Local\\ClaudeBoard.Quit", Linked = "Local\\ClaudeBoard.Linked";
     public static readonly string Dir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
 
-    public const string Version = "2";                                    // the same as KEEP in the board's page
+    public const string Version = "3";                                    // the same as KEEP in the board's page
+    // Two languages. The board's page says which in state.json; until then the display language of Windows decides.
+    public static string Lang = "";
+    public static bool English { get { return Lang != "" ? Lang == "en" : !System.Globalization.CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase); } }
+    public static string Say(string zh, string en) { return English ? en : zh; }
     static string At(string name) { return Path.Combine(Dir, name); }
     static string Read(string name) { try { return File.ReadAllText(At(name)).Trim(); } catch { return ""; } }
     static void Write(string name, string text) { try { File.WriteAllText(At(name), text); } catch { } }
@@ -106,6 +110,7 @@ class Board {
         string text; try { text = File.ReadAllText(file, Encoding.UTF8); } catch { return; }
         IDictionary<string, object> o; try { o = new JavaScriptSerializer().DeserializeObject(text) as IDictionary<string, object>; } catch { return; }
         if (o == null) return;
+        string lang = Convert.ToString(Get(o, "lang")); if (lang == "en" || lang == "zh") Program.Lang = lang;
         var rows = Get(o, "rows") as IEnumerable; DateTime at = When(Get(o, "usageAt"));
         if (rows != null && at >= UsageAt) {
             UsageAt = at; Meters.Clear();
@@ -132,7 +137,7 @@ class Resident : ApplicationContext {
     readonly System.Windows.Forms.Timer clock = new System.Windows.Forms.Timer(), warm = new System.Windows.Forms.Timer();
     readonly Flyout fly;
     readonly string state = Path.Combine(Program.Dir, "state.json"), usage = Path.Combine(Program.Dir, "usage.json");
-    readonly ToolStripMenuItem auto = new ToolStripMenuItem("開機時自動啟動");
+    readonly ToolStripMenuItem full = new ToolStripMenuItem(), now = new ToolStripMenuItem(), auto = new ToolStripMenuItem(), quit = new ToolStripMenuItem();
     FileSystemWatcher watch; bool covered = true, reading; DateTime tried = DateTime.MinValue; IntPtr handle = IntPtr.Zero;
     const string RunKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Run", RunName = "ClaudeBoardTray";
 
@@ -142,15 +147,15 @@ class Resident : ApplicationContext {
         IntPtr made = ui.Handle; GC.KeepAlive(made);
         fly = new Flyout(board, OpenBoard);
         var menu = new ContextMenuStrip();
-        menu.Items.Add("打開完整面板", null, delegate { OpenBoard(); });
-        menu.Items.Add("立即更新用量", null, delegate { tried = DateTime.MinValue; ReadUsage(); });
+        full.Click += delegate { OpenBoard(); }; menu.Items.Add(full);
+        now.Click += delegate { tried = DateTime.MinValue; ReadUsage(); }; menu.Items.Add(now);
         auto.Checked = RunValue() != null; auto.Click += delegate { SetRun(!auto.Checked); auto.Checked = RunValue() != null; }; menu.Items.Add(auto);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("結束", null, delegate { End(); });
+        quit.Click += delegate { End(); }; menu.Items.Add(quit); menu.Opening += delegate { Label(); };
         tray.ContextMenuStrip = menu;
         tray.MouseClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) fly.Toggle(); };
         tray.MouseDoubleClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) OpenBoard(); };
-        board.Load(usage); board.Load(state);
+        board.Load(usage); board.Load(state); Label();
         try { watch = new FileSystemWatcher(Program.Dir, "state.json"); FileSystemEventHandler on = delegate { Later(delegate { board.Load(state); Refresh(); }); }; watch.Changed += on; watch.Created += on; watch.Renamed += delegate { Later(delegate { board.Load(state); Refresh(); }); }; watch.EnableRaisingEvents = true; } catch { }
         clock.Interval = 30000; clock.Tick += delegate { Refresh(); if (!covered && (DateTime.Now - board.UsageAt).TotalMinutes > 10) ReadUsage(); }; clock.Start();
         warm.Interval = 1500; warm.Tick += delegate { warm.Stop(); Flyout.Face(); };      // so that the first click finds the typeface ready
@@ -180,11 +185,12 @@ class Resident : ApplicationContext {
     void WatchQuit() { using (var q = new EventWaitHandle(false, EventResetMode.AutoReset, Program.Quit)) { q.WaitOne(); Later(End); } }
 
     void Cover(bool on) { covered = on; try { File.WriteAllText(Path.Combine(Program.Dir, "resident.txt"), (on ? "behind " : "shown ") + DateTime.UtcNow.ToString("o")); } catch { } if (on) { fly.Hide(); tray.Visible = false; } else { Refresh(); tray.Visible = true; warm.Start(); if ((DateTime.Now - board.UsageAt).TotalMinutes > 2) ReadUsage(); } }
+    void Label() { full.Text = Program.Say("打開完整面板", "Open the board"); now.Text = Program.Say("立即更新用量", "Refresh usage now"); auto.Text = Program.Say("開機時自動啟動", "Start with Windows"); quit.Text = Program.Say("結束", "Quit"); }
     void Refresh() {
         if (covered) return;
         var five = board.Of("five"); var week = board.Of("week"); var next = board.Upcoming(0);
-        string tip = board.UsageAt == DateTime.MinValue ? "Claude 狀態板" : "五小時 " + Flyout.Pc(five) + "，每週 " + Flyout.Pc(week);
-        if (next != null) tip += "\n下一個 " + Flyout.Clock(next.At) + " " + next.Name;
+        string tip = board.UsageAt == DateTime.MinValue ? Program.Say("Claude 狀態板", "Claude Status Board") : Program.Say("五小時 ", "5-hour ") + Flyout.Pc(five) + Program.Say("，每週 ", ", weekly ") + Flyout.Pc(week);
+        if (next != null) tip += Program.Say("\n下一個 ", "\nNext ") + Flyout.Clock(next.At) + " " + next.Name;
         tray.Text = tip.Length > 63 ? tip.Substring(0, 62) + "…" : tip;
         int n = SystemInformation.SmallIconSize.Width; 
         using (var b = Ring(n, five == null ? -1 : five.Pct / 100)) { IntPtr h = b.GetHicon(); tray.Icon = Icon.FromHandle(h); if (handle != IntPtr.Zero) DestroyIcon(handle); handle = h; }
@@ -221,9 +227,10 @@ class Resident : ApplicationContext {
         if (shortcut == null || !File.Exists(shortcut)) {
             shortcut = null;
             foreach (string root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.Programs), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) })
-                try { foreach (string f in Directory.GetFiles(root, "*狀態板*.lnk", SearchOption.AllDirectories)) { shortcut = f; break; } if (shortcut != null) break; } catch { }
+                foreach (string name in new[] { "*狀態板*.lnk", "*Claude Status Board*.lnk" })            // the artifact's title, in either language
+                    try { if (shortcut == null) foreach (string f in Directory.GetFiles(root, name, SearchOption.AllDirectories)) { shortcut = f; break; } } catch { }
         }
-        if (shortcut == null) { fly.Hide(); tray.ShowBalloonTip(4000, "找不到狀態板的捷徑", "請從 Claude 桌面版的 File > Apps 打開。", ToolTipIcon.Info); return; }
+        if (shortcut == null) { fly.Hide(); tray.ShowBalloonTip(4000, Program.Say("找不到狀態板的捷徑", "Cannot find the board's shortcut"), Program.Say("請從 Claude 桌面版的 File > Apps 打開。", "Open it from File > Apps in the Claude desktop app."), ToolTipIcon.Info); return; }
         string go = shortcut; fly.Opening(); Start(delegate { try { Process.Start(go); } catch { shortcut = null; } });
     }
     static object RunValue() { try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey)) return k == null ? null : k.GetValue(RunName); } catch { return null; } }
@@ -286,21 +293,24 @@ class Flyout : Form {
     int Tall() { return 42 + 88 + (b.HasDuet ? 50 : 0) + (b.Renew > DateTime.Now ? 26 : 0) + (Rows() > 0 ? 37 + Rows() * 27 : 0) + 62; }
     public static GraphicsPath Round(RectangleF r, float c) { var p = new GraphicsPath(); c = Math.Min(c, Math.Min(r.Width, r.Height) / 2) * 2; if (c < 1) { p.AddRectangle(r); return p; } p.AddArc(r.X, r.Y, c, c, 180, 90); p.AddArc(r.Right - c, r.Y, c, c, 270, 90); p.AddArc(r.Right - c, r.Bottom - c, c, c, 0, 90); p.AddArc(r.X, r.Bottom - c, c, c, 90, 90); p.CloseFigure(); return p; }
     public static string Pc(Meter m) { return m == null ? "—" : Math.Round(m.Pct) + "%"; }
-    public static string Clock(DateTime t) { int d = (t.Date - DateTime.Now.Date).Days; return (d == 0 ? "" : d == 1 ? "明天 " : t.Month + "/" + t.Day + " ") + t.ToString("HH:mm"); }
-    static string Span(DateTime t) { var d = t - DateTime.Now; return d.TotalMinutes < 60 ? Math.Max(1, (int)d.TotalMinutes) + " 分後" : d.TotalHours < 24 ? (int)d.TotalHours + " 小時" + (d.Minutes > 0 ? " " + d.Minutes + " 分" : "") + "後" : (int)d.TotalDays + " 天後"; }
+    public static string Clock(DateTime t) { int d = (t.Date - DateTime.Now.Date).Days; return (d == 0 ? "" : d == 1 ? Say("明天 ", t.ToString("ddd ", Inv)) : Day(t) + " ") + t.ToString("HH:mm"); }
+    static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
+    static string Say(string zh, string en) { return Program.Say(zh, en); }
+    static string Day(DateTime t) { return Say(t.Month + "/" + t.Day, t.ToString("MMM d", Inv)); }
+    static string Span(DateTime t) { var d = t - DateTime.Now; if (Program.English) return d.TotalMinutes < 60 ? Math.Max(1, (int)d.TotalMinutes) + "m" : d.TotalHours < 24 ? (int)d.TotalHours + "h" + (d.Minutes > 0 ? " " + d.Minutes + "m" : "") : (int)d.TotalDays + "d"; return d.TotalMinutes < 60 ? Math.Max(1, (int)d.TotalMinutes) + " 分後" : d.TotalHours < 24 ? (int)d.TotalHours + " 小時" + (d.Minutes > 0 ? " " + d.Minutes + " 分" : "") + "後" : (int)d.TotalDays + " 天後"; }
 
     protected override void OnPaint(PaintEventArgs e) {
         var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAlias; g.Clear(Bg);
-        const float big = 23, text = 14, small = 13; float y = 14, W = 340, half = (W - 32 - 20) / 2;
-        T(g, "用量", text, Ink, 16, y, 100, false); y += 28;
-        Cell(g, "五小時已用", b.Of("five"), 16, y, half, big, small); Cell(g, "每週已用", b.Of("week"), 16 + half + 20, y, half, big, small); y += 88;
-        if (b.HasDuet) { T(g, "Duet 額度，截至 " + Clock(b.DuetAt), small, Mut, 16, y + 4, 180, false); T(g, "US$" + b.DuetUsed.ToString("0.00") + " / " + b.DuetTotal.ToString("0"), small, Ink, 190, y + 4, W - 206, true); Bar(g, 16, y + 27, W - 32, b.DuetTotal > 0 ? b.DuetUsed / b.DuetTotal : 0, Orange); y += 50; }
-        if (b.Renew > DateTime.Now) { int d = (b.Renew.Date - DateTime.Now.Date).Days; T(g, "Pro 續約", small, Mut, 16, y, 120, false); T(g, b.Renew.Month + "/" + b.Renew.Day + "，" + d + " 天後", small, Ink, 136, y, W - 152, true); y += 26; }
+        const float big = 23, text = 14, small = 13; float y = 14, W = 340, half = (W - 32 - 20) / 2, side = Program.English ? 104 : 90;
+        T(g, Say("用量", "Usage"), text, Ink, 16, y, 100, false); y += 28;
+        Cell(g, Say("五小時已用", "5-hour used"), b.Of("five"), 16, y, half, big, small); Cell(g, Say("每週已用", "Weekly used"), b.Of("week"), 16 + half + 20, y, half, big, small); y += 88;
+        if (b.HasDuet) { T(g, Say("Duet 額度，截至 ", "Duet, as of ") + Clock(b.DuetAt), small, Mut, 16, y + 4, 180, false); T(g, "US$" + b.DuetUsed.ToString("0.00") + " / " + b.DuetTotal.ToString("0"), small, Ink, 190, y + 4, W - 206, true); Bar(g, 16, y + 27, W - 32, b.DuetTotal > 0 ? b.DuetUsed / b.DuetTotal : 0, Orange); y += 50; }
+        if (b.Renew > DateTime.Now) { int d = (b.Renew.Date - DateTime.Now.Date).Days; T(g, Say("Pro 續約", "Pro renews"), small, Mut, 16, y, 120, false); T(g, Day(b.Renew) + Say("，" + d + " 天後", d == 0 ? ", today" : d == 1 ? ", tomorrow" : ", in " + d + " days"), small, Ink, 136, y, W - 152, true); y += 26; }
         int n = Rows();
-        if (n > 0) { using (var p = new Pen(Line, Math.Max(1, s))) g.DrawLine(p, 16 * s, (y + 2) * s, (W - 16) * s, (y + 2) * s); T(g, "接下來", text, Ink, 16, y + 11, 200, false); y += 37; for (int i = 0; i < n; i++) { var x = b.Upcoming(i); T(g, x.Name, text, Ink, 16, y, W - 32 - 92, false); T(g, Clock(x.At), text, Mut, W - 106, y, 90, true); y += 27; } }
+        if (n > 0) { using (var p = new Pen(Line, Math.Max(1, s))) g.DrawLine(p, 16 * s, (y + 2) * s, (W - 16) * s, (y + 2) * s); T(g, Say("接下來", "Next"), text, Ink, 16, y + 11, 200, false); y += 37; for (int i = 0; i < n; i++) { var x = b.Upcoming(i); T(g, x.Name, text, Ink, 16, y, W - 32 - side - 2, false); T(g, Clock(x.At), text, Mut, W - 16 - side, y, side, true); y += 27; } }
         button = new RectangleF(16 * s, (y + 8) * s, (W - 32) * s, 40 * s);
         using (var p = Round(button, 10 * s)) using (var f = new SolidBrush(opening ? Color.FromArgb(150, 92, 72) : hot ? Color.FromArgb(232, 135, 103) : Orange)) g.FillPath(f, p);
-        string label = opening ? "正在打開…" : "打開完整面板"; using (var f = F(label, text)) using (var q = Set(StringAlignment.Center)) using (var k = new SolidBrush(Color.FromArgb(29, 18, 13))) g.DrawString(label, f, k, button, q);
+        string label = opening ? Say("正在打開…", "Opening…") : Say("打開完整面板", "Open the board"); using (var f = F(label, text)) using (var q = Set(StringAlignment.Center)) using (var k = new SolidBrush(Color.FromArgb(29, 18, 13))) g.DrawString(label, f, k, button, q);
     }
     // The board's own rounded face, read from round.ttf the first time the panel opens. A line with a character it lacks is set whole in the Windows face.
     static PrivateFontCollection own; static FontFamily round; static DateTime faceAt = DateTime.MinValue; static readonly HashSet<char> has = new HashSet<char>();
@@ -337,14 +347,14 @@ class Flyout : Form {
         }
     }
     static bool Mine(string t) { if (round == null) return false; foreach (char c in t) if (!has.Contains(c)) return false; return true; }
-    Font F(string t, float px) { return Mine(t) ? new Font(round, px * s, FontStyle.Regular, GraphicsUnit.Pixel) : new Font("Microsoft JhengHei UI", px * s, FontStyle.Bold, GraphicsUnit.Pixel); }
+    Font F(string t, float px) { return Mine(t) ? new Font(round, px * s, FontStyle.Regular, GraphicsUnit.Pixel) : new Font(Program.English ? "Segoe UI" : "Microsoft JhengHei UI", px * s, FontStyle.Bold, GraphicsUnit.Pixel); }
     static StringFormat Set(StringAlignment a) { return new StringFormat(StringFormat.GenericTypographic) { Alignment = a, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap }; }
     // y is the top of a line box 1.45 times the size, as in the board's page
     void T(Graphics g, string t, float px, Color c, float x, float y, float w, bool right) { using (var f = F(t, px)) using (var k = new SolidBrush(c)) using (var q = Set(right ? StringAlignment.Far : StringAlignment.Near)) g.DrawString(t, f, k, new RectangleF(x * s, y * s, w * s, px * 1.45f * s), q); }
     void Cell(Graphics g, string name, Meter m, float x, float y, float w, float big, float small) {
         bool high = m != null && m.Pct >= 85; T(g, name, small, Mut, x, y, w, false); T(g, m == null ? "—" : Math.Round(m.Pct * Ease()) + "%", big, high ? Bad : Ink, x, y + 16, w, false);
         Bar(g, x, y + 51, w, m == null ? 0 : m.Pct / 100, high ? Bad : Orange);
-        T(g, m == null ? "還沒讀到" : m.Reset == DateTime.MinValue ? "還沒開始計時" : Span(m.Reset) + "重置", small, Mut, x, y + 62, w, false);
+        T(g, m == null ? Say("還沒讀到", "Not read yet") : m.Reset == DateTime.MinValue ? Say("還沒開始計時", "Not started yet") : Say(Span(m.Reset) + "重置", "Resets in " + Span(m.Reset)), small, Mut, x, y + 62, w, false);
     }
     double Ease() { double k = 1 - grow; return 1 - k * k * k; }
     void Bar(Graphics g, float x, float y, float w, double share, Color c) {

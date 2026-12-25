@@ -18,9 +18,9 @@ How Claude reports live work to this board (collection "work", one document per 
     startedAt, updatedAt: ISO 8601 UTC
     url:       optional https link
   }
-Write on start, when the step changes, and at the end. A running job with no update for 30 minutes is shown as silent. A chat that does not write here shows only as "Claude 正在工作", minutes late, once the five-hour figure moves.
+Write on start, when the step changes, and at the end. A running job with no update for 30 minutes is shown as silent. A chat that does not write here shows only as "Claude is working", minutes late, once the five-hour figure moves.
 account/plan  = { renews: "YYYY-MM-DD", cycle: "month" | "year", plan: "Pro" }   the person's renewal date; later dates are worked out
-account/duet  = { used, total, reset, ends, at }   Claude Duet's own weekly credit in US dollars: read from promo_credits when Claude Code fills it (auto: true), otherwise the last figure Claude copied from a screenshot
+account/duet  = { used, total, reset, ends, at }   Claude Duet's own weekly credit in US dollars: read from promo_credits when Claude Code fills it (auto: true), otherwise the last figure typed into the panel or copied from a screenshot
 account/promo = { label, until }
 account/diag  = what the desktop app last managed to do (permissions, companion build), for whoever fixes this page next
 account/usage = { rows: [{ k: "five" | "week" | "week:<model>", pct, reset }], at }   written by the desktop app itself, for other devices
@@ -31,7 +31,7 @@ Automations are not written here: the page reads them from the Claude Code Remot
 :root{color-scheme:light dark;--bg:light-dark(#faf9f5,#1f1e1d);--ink:light-dark(#1f1e1d,#f3f0e8);--mut:light-dark(#68625a,#aaa399);--line:light-dark(#e6e1d6,#393633);--tint:light-dark(#f7e4da,#3c2a22);--quiet:light-dark(#efebe1,#2a2826);--bad:light-dark(#b3261e,#ff9184);--link:light-dark(#a3482a,#eb9a7e);--o:#d97757;--on:#1d120d}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-html,body{height:100%}
+html,body{height:100%}.wait body{visibility:hidden}
 body{margin:0;background:var(--bg);color:var(--ink);font:600 14px/1.45 "Status Round UI","Chiron GoRound TC Variable","Segoe UI Variable Text","Segoe UI","Microsoft JhengHei UI","PingFang TC","Noto Sans TC",system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip}
 h1,h2,p,ul{margin:0;padding:0}ul{list-style:none}h2{font-size:15px;font-weight:800}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border-radius:8px}
@@ -47,7 +47,9 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border
 </style>
 </head>
 <body data-mode="full" data-state="idle">
-<script>try{if(JSON.parse(localStorage["sb.mode"])==="mini"&&innerHeight<300)document.body.dataset.mode="mini"}catch{}</script>
+<script>try{if(JSON.parse(localStorage["sb.mode"])==="mini"&&innerHeight<300)document.body.dataset.mode="mini"}catch{}
+/* Chinese or English: the choice in the settings, otherwise the language of Claude itself */
+{let v="";try{v=JSON.parse(localStorage["sb.lang"])}catch{}const d=document.documentElement;d.lang=(v||(/^zh/i.test(navigator.language)?"zh":"en"))==="en"?"en":"zh-Hant";if(d.lang==="en")d.classList.add("wait")}</script>
 
 <style>
 #full{position:relative;display:flex;flex-direction:column;height:100%}
@@ -86,13 +88,13 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border
 <main id="full"><div class="beam"><i></i></div>
   <header class="top">
     <div class="bar">
-      <h1>狀態板</h1>
-      <button class="ic" id="b-sync" title="立即更新" aria-label="立即更新"><svg viewBox="0 0 20 20"><path d="M16.5 10a6.5 6.5 0 1 1-2-4.7M16.7 2.8v3.4h-3.4"/></svg></button>
-      <button class="ic app-only" id="b-set" title="設定" aria-label="設定" hidden><svg viewBox="0 0 20 20"><path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg></button>
-      <button class="ic app-only" id="b-mini" title="縮成右下角小條" aria-label="縮成右下角小條" hidden><svg viewBox="0 0 20 20"><rect x="3" y="11.5" width="14" height="5" rx="2.5"/><path d="M10 3v5M7.8 6 10 8.2 12.2 6"/></svg></button>
-      <button class="ic app-only" id="b-hide" title="關閉視窗，留在系統匣" aria-label="關閉視窗，留在系統匣" hidden><svg viewBox="0 0 20 20"><path d="M5 5l10 10M15 5 5 15"/></svg></button>
+      <h1 data-en="Status board">狀態板</h1>
+      <button class="ic" id="b-sync" title="立即更新" aria-label="立即更新" data-en-label="Refresh now"><svg viewBox="0 0 20 20"><path d="M16.5 10a6.5 6.5 0 1 1-2-4.7M16.7 2.8v3.4h-3.4"/></svg></button>
+      <button class="ic app-only" id="b-set" title="設定" aria-label="設定" data-en-label="Settings" hidden><svg viewBox="0 0 20 20"><path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg></button>
+      <button class="ic app-only" id="b-mini" title="縮成右下角小條" aria-label="縮成右下角小條" data-en-label="Shrink to the small bar" hidden><svg viewBox="0 0 20 20"><rect x="3" y="11.5" width="14" height="5" rx="2.5"/><path d="M10 3v5M7.8 6 10 8.2 12.2 6"/></svg></button>
+      <button class="ic app-only" id="b-hide" title="關閉視窗，留在系統匣" aria-label="關閉視窗，留在系統匣" data-en-label="Close the window, stay in the tray" hidden><svg viewBox="0 0 20 20"><path d="M5 5l10 10M15 5 5 15"/></svg></button>
     </div>
-    <section id="now" aria-live="polite"><div><p class="what">正在連線</p><p class="step mut">讀取你的排程和工作</p></div><span></span></section>
+    <section id="now" aria-live="polite"><div><p class="what" data-en="Connecting">正在連線</p><p class="step mut" data-en="Reading your schedule and work">讀取你的排程和工作</p></div><span></span></section>
     <ul id="more"></ul><em id="bandp"></em>
   </header>
 
@@ -143,18 +145,20 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border
     #plan button{min-height:36px;padding:0 8px;margin-right:-8px;color:var(--link);font-size:13px}
     #pform{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px}
     #pform input,#pform select{font-size:16px;font-family:inherit;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+    #dform{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}#dform[hidden],#pform[hidden]{display:none}#dform input{font-size:16px;font-family:inherit;width:104px;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}#dform .go-btn{margin:0}#d-used{appearance:textfield}#d-used::-webkit-inner-spin-button{appearance:none}
+    #meters .duet .say{display:flex;flex-wrap:wrap;gap:0 4px;align-items:baseline}#meters .duet .say button{min-height:0;padding:0;margin:0;color:var(--link);font-size:inherit}
     #pform a{color:var(--link);font-size:13px;flex-basis:100%}#pform .go-btn{margin:0}
     </style>
-    <section class="sec" id="usage"><div class="head"><h2>用量</h2><span class="mut" id="u-at"></span></div>
-      <div id="meters"></div><div class="card" id="ucard" hidden></div>
-      <div id="plan"><span id="p-text">Pro 續約日還沒設定</span><button id="p-edit">設定</button></div>
-      <form id="pform" hidden><input type="date" id="p-date" aria-label="下次續約日" required><select id="p-cycle" aria-label="付款週期"><option value="month">每月</option><option value="year">每年</option></select><button class="go-btn">儲存</button><a href="https://claude.ai/settings/billing" target="_blank" rel="noopener">到 Claude 帳單頁查下次續約日</a></form></section>
-    <section class="sec" id="next"><div class="head"><h2>未來 24 小時</h2><span class="mut" id="n-next"></span></div><div id="strip"></div><div id="axis"></div></section>
-    <section class="sec" id="autos"><div class="head"><h2>自動化流程</h2><span class="mut" id="n-auto"></span></div>
-      <div class="tabs" id="tabs"><button data-f="all" aria-pressed="true">全部</button><button data-f="duet" aria-pressed="false">Duet</button><button data-f="claude" aria-pressed="false">Claude</button></div>
-      <ul class="rows" id="list"><li class="empty">讀取中</li></ul></section>
-    <section class="sec" id="past"><div class="head"><h2>最近完成</h2></div><ul class="rows" id="done"><li class="empty">讀取中</li></ul></section>
-    <footer class="foot"><span id="sync">尚未更新</span><a href="https://claude.ai/duet" target="_blank" rel="noopener">開 Duet</a><a href="https://claude.ai" target="_blank" rel="noopener">開 Claude</a></footer>
+    <section class="sec" id="usage"><div class="head"><h2 data-en="Usage">用量</h2><span class="mut" id="u-at"></span></div>
+      <div id="meters"></div><form id="dform" hidden><label for="d-used" data-en="Duet used US$">Duet 已用 US$</label><input type="number" id="d-used" inputmode="decimal" min="0" step="0.01" required><span id="d-of" class="mut"></span><button class="go-btn" data-en="Save">儲存</button></form><div class="card" id="ucard" hidden></div>
+      <div id="plan"><span id="p-text" data-en="No Pro renewal date yet">Pro 續約日還沒設定</span><button id="p-edit" data-en="Set">設定</button></div>
+      <form id="pform" hidden><input type="date" id="p-date" aria-label="下次續約日" data-en-label="Next renewal date" required><select id="p-cycle" aria-label="付款週期" data-en-label="Billing cycle"><option value="month" data-en="Monthly">每月</option><option value="year" data-en="Yearly">每年</option></select><button class="go-btn" data-en="Save">儲存</button><a href="https://claude.ai/settings/billing" target="_blank" rel="noopener" data-en="Find the date on Claude's billing page">到 Claude 帳單頁查下次續約日</a></form></section>
+    <section class="sec" id="next"><div class="head"><h2 data-en="Next 24 hours">未來 24 小時</h2><span class="mut" id="n-next"></span></div><div id="strip"></div><div id="axis"></div></section>
+    <section class="sec" id="autos"><div class="head"><h2 data-en="Automations">自動化流程</h2><span class="mut" id="n-auto"></span></div>
+      <div class="tabs" id="tabs"><button data-f="all" aria-pressed="true" data-en="All">全部</button><button data-f="duet" aria-pressed="false">Duet</button><button data-f="claude" aria-pressed="false">Claude</button></div>
+      <ul class="rows" id="list"><li class="empty" data-en="Loading">讀取中</li></ul></section>
+    <section class="sec" id="past"><div class="head"><h2 data-en="Recently finished">最近完成</h2></div><ul class="rows" id="done"><li class="empty" data-en="Loading">讀取中</li></ul></section>
+    <footer class="foot"><span id="sync" data-en="Not updated yet">尚未更新</span><a href="https://claude.ai/duet" target="_blank" rel="noopener" data-en="Open Duet">開 Duet</a><a href="https://claude.ai" target="_blank" rel="noopener" data-en="Open Claude">開 Claude</a></footer>
   </div>
 </main>
 
@@ -179,7 +183,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border
 [data-pet=idle] #pet .idle,[data-pet=type] #pet .type,[data-pet=look] #pet .look,[data-pet=wait] #pet .wait,[data-pet=done] #pet .done,[data-pet=fail] #pet .fail{display:inline}
 @media(max-height:84px){#pet{width:38px;height:42px}#mini .two{display:none}#mini .side{top:10px}#mini .open b{font-size:14px}}
 </style>
-<div id="mini"><div class="beam"><i></i></div><div class="grab" title="拖曳移動"><svg id="pet" viewBox="0 0 74 80" aria-hidden="true"><ellipse cx="37" cy="75" rx="21" ry="3.4" fill="#000" opacity=".2"/><g id="pet-b"><path d="M15 26 12 7q9 2 15 9 10-3 20 0 6-7 15-9l-3 19q5 9 5 22 0 25-27 25T10 48q0-13 5-22Z" fill="#f6e4cd" stroke="currentColor" stroke-width="2.6"/><path d="M37 41c12 0 16 9 16 17 0 9-7 13-16 13s-16-4-16-13c0-8 4-17 16-17Z" fill="#fffaf1"/><path d="m29 55 3 3 3-3m4 0 3 3 3-3M34 63l3 3 3-3" fill="none" stroke="#dcbf9c" stroke-width="2"/><g id="pet-v"><path d="M11 43q-5 12 3 23 7-9 4-23Z" fill="#c99b78" stroke="currentColor" stroke-width="2.4"/></g><g id="pet-w"><path d="M63 43q5 12-3 23-7-9-4-23Z" fill="#c99b78" stroke="currentColor" stroke-width="2.4"/></g><g class="awake"><circle cx="26" cy="31" r="10.5" fill="#fff" stroke="currentColor" stroke-width="2.4"/><circle cx="48" cy="31" r="10.5" fill="#fff" stroke="currentColor" stroke-width="2.4"/><g id="pet-e"><circle cx="26" cy="31" r="5.6" fill="#2a1a14"/><circle cx="48" cy="31" r="5.6" fill="#2a1a14"/><circle cx="28" cy="28.8" r="1.9" fill="#fff"/><circle cx="50" cy="28.8" r="1.9" fill="#fff"/></g></g><g fill="none" stroke="currentColor" stroke-width="2.8"><path class="x idle" d="M18 31q8 7 16 0M40 31q8 7 16 0"/><path class="x done" d="M18 34q8-9 16 0M40 34q8-9 16 0"/><path class="x fail" d="m16 21 11-4M58 21l-11-4"/></g><path d="M37 35.5 40.6 40 37 45 33.4 40Z" fill="#f0a63c" stroke="currentColor" stroke-width="1.8"/><path d="M28 73v3m4-3v3m10-3v3m4-3v3" stroke="#f0a63c" stroke-width="3"/></g><g class="x idle" fill="none" stroke="#e5936f" stroke-width="2.6"><path id="pet-z0" d="M0 0h6l-6 7h6"/><path id="pet-z1" d="M0 0h6l-6 7h6"/><path id="pet-z2" d="M0 0h6l-6 7h6"/></g><g class="x wait"><path d="M68 3v9" stroke="#ffc65c" stroke-width="4.4"/><circle cx="68" cy="19" r="2.4" fill="#ffc65c"/></g><g class="x type"><path d="M19 53h36q3 0 3 3v15H16V56q0-3 3-3Z" fill="#3a2c28" stroke="#1d120d" stroke-width="2.2"/><circle cx="37" cy="62" r="4" fill="none" stroke="#e8845f" stroke-width="2.4"/><rect x="10" y="71" width="54" height="5" rx="2.5" fill="#6b5148" stroke="#1d120d" stroke-width="2"/><g id="pet-k" stroke="#fff3df" stroke-width="2.4"><path d="M8 50 4 46"/><path d="M66 50l4-4"/><path d="M37 47v-5"/></g></g><g class="x look" id="pet-g"><path d="M8 9 17 19" stroke="#1d120d" stroke-width="5.4"/><circle r="11.5" fill="#fff" fill-opacity=".38" stroke="#1d120d" stroke-width="3"/><path d="M-6-3q2-4 6-4" fill="none" stroke="#fff" stroke-width="2.2"/></g><g class="x done" id="pet-c"><path d="M8 14h5v5H8z" fill="#ffc65c"/><path d="M62 10h5v5h-5z" fill="#f28b66"/><circle cx="2" cy="34" r="3" fill="#fff3df"/><circle cx="72" cy="32" r="3" fill="#ffc65c"/><path d="M22 2h4v4h-4z" fill="#fff3df"/><circle cx="50" cy="3" r="2.8" fill="#f28b66"/></g><path class="x fail" id="pet-t" d="M0 0q5 7 0 9.5-5-2.5 0-9.5Z" fill="#8fc7e8" stroke="#4b8bb3" stroke-width="1.4"/></svg></div><button class="open" id="m-open" title="展開狀態板"><b class="cut" id="m-a">狀態板</b><span class="cut mut" id="m-b">連線中</span><div class="two" id="m-u" hidden><div id="m-5"><span><i>五小時</i><i></i></span><u><s></s></u></div><div id="m-7"><span><i>每週</i><i></i></span><u><s></s></u></div></div></button><div class="side"><button class="ic" id="m-up" title="展開狀態板" aria-label="展開狀態板"><svg viewBox="0 0 20 20"><path d="M5 12.5 10 7.5l5 5"/></svg></button><button class="ic" id="m-hide" title="關閉視窗，留在系統匣" aria-label="關閉視窗，留在系統匣"><svg viewBox="0 0 20 20"><path d="M5 5l10 10M15 5 5 15"/></svg></button></div><em id="m-p"></em></div>
+<div id="mini"><div class="beam"><i></i></div><div class="grab" title="拖曳移動" data-en-label="Drag to move"><svg id="pet" viewBox="0 0 74 80" aria-hidden="true"><ellipse cx="37" cy="75" rx="21" ry="3.4" fill="#000" opacity=".2"/><g id="pet-b"><path d="M15 26 12 7q9 2 15 9 10-3 20 0 6-7 15-9l-3 19q5 9 5 22 0 25-27 25T10 48q0-13 5-22Z" fill="#f6e4cd" stroke="currentColor" stroke-width="2.6"/><path d="M37 41c12 0 16 9 16 17 0 9-7 13-16 13s-16-4-16-13c0-8 4-17 16-17Z" fill="#fffaf1"/><path d="m29 55 3 3 3-3m4 0 3 3 3-3M34 63l3 3 3-3" fill="none" stroke="#dcbf9c" stroke-width="2"/><g id="pet-v"><path d="M11 43q-5 12 3 23 7-9 4-23Z" fill="#c99b78" stroke="currentColor" stroke-width="2.4"/></g><g id="pet-w"><path d="M63 43q5 12-3 23-7-9-4-23Z" fill="#c99b78" stroke="currentColor" stroke-width="2.4"/></g><g class="awake"><circle cx="26" cy="31" r="10.5" fill="#fff" stroke="currentColor" stroke-width="2.4"/><circle cx="48" cy="31" r="10.5" fill="#fff" stroke="currentColor" stroke-width="2.4"/><g id="pet-e"><circle cx="26" cy="31" r="5.6" fill="#2a1a14"/><circle cx="48" cy="31" r="5.6" fill="#2a1a14"/><circle cx="28" cy="28.8" r="1.9" fill="#fff"/><circle cx="50" cy="28.8" r="1.9" fill="#fff"/></g></g><g fill="none" stroke="currentColor" stroke-width="2.8"><path class="x idle" d="M18 31q8 7 16 0M40 31q8 7 16 0"/><path class="x done" d="M18 34q8-9 16 0M40 34q8-9 16 0"/><path class="x fail" d="m16 21 11-4M58 21l-11-4"/></g><path d="M37 35.5 40.6 40 37 45 33.4 40Z" fill="#f0a63c" stroke="currentColor" stroke-width="1.8"/><path d="M28 73v3m4-3v3m10-3v3m4-3v3" stroke="#f0a63c" stroke-width="3"/></g><g class="x idle" fill="none" stroke="#e5936f" stroke-width="2.6"><path id="pet-z0" d="M0 0h6l-6 7h6"/><path id="pet-z1" d="M0 0h6l-6 7h6"/><path id="pet-z2" d="M0 0h6l-6 7h6"/></g><g class="x wait"><path d="M68 3v9" stroke="#ffc65c" stroke-width="4.4"/><circle cx="68" cy="19" r="2.4" fill="#ffc65c"/></g><g class="x type"><path d="M19 53h36q3 0 3 3v15H16V56q0-3 3-3Z" fill="#3a2c28" stroke="#1d120d" stroke-width="2.2"/><circle cx="37" cy="62" r="4" fill="none" stroke="#e8845f" stroke-width="2.4"/><rect x="10" y="71" width="54" height="5" rx="2.5" fill="#6b5148" stroke="#1d120d" stroke-width="2"/><g id="pet-k" stroke="#fff3df" stroke-width="2.4"><path d="M8 50 4 46"/><path d="M66 50l4-4"/><path d="M37 47v-5"/></g></g><g class="x look" id="pet-g"><path d="M8 9 17 19" stroke="#1d120d" stroke-width="5.4"/><circle r="11.5" fill="#fff" fill-opacity=".38" stroke="#1d120d" stroke-width="3"/><path d="M-6-3q2-4 6-4" fill="none" stroke="#fff" stroke-width="2.2"/></g><g class="x done" id="pet-c"><path d="M8 14h5v5H8z" fill="#ffc65c"/><path d="M62 10h5v5h-5z" fill="#f28b66"/><circle cx="2" cy="34" r="3" fill="#fff3df"/><circle cx="72" cy="32" r="3" fill="#ffc65c"/><path d="M22 2h4v4h-4z" fill="#fff3df"/><circle cx="50" cy="3" r="2.8" fill="#f28b66"/></g><path class="x fail" id="pet-t" d="M0 0q5 7 0 9.5-5-2.5 0-9.5Z" fill="#8fc7e8" stroke="#4b8bb3" stroke-width="1.4"/></svg></div><button class="open" id="m-open" title="展開狀態板" data-en-label="Open the board"><b class="cut" id="m-a" data-en="Status board">狀態板</b><span class="cut mut" id="m-b" data-en="Connecting">連線中</span><div class="two" id="m-u" hidden><div id="m-5"><span><i data-en="5-hour">五小時</i><i></i></span><u><s></s></u></div><div id="m-7"><span><i data-en="Weekly">每週</i><i></i></span><u><s></s></u></div></div></button><div class="side"><button class="ic" id="m-up" title="展開狀態板" aria-label="展開狀態板" data-en-label="Open the board"><svg viewBox="0 0 20 20"><path d="M5 12.5 10 7.5l5 5"/></svg></button><button class="ic" id="m-hide" title="關閉視窗，留在系統匣" aria-label="關閉視窗，留在系統匣" data-en-label="Close the window, stay in the tray"><svg viewBox="0 0 20 20"><path d="M5 5l10 10M15 5 5 15"/></svg></button></div><em id="m-p"></em></div>
 
 <style>
 #set{position:fixed;inset:44px 0 0;background:var(--bg);color:var(--ink);padding:16px;overflow-y:auto;animation:rise .18s ease-out;z-index:2}
@@ -190,24 +194,35 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border
 #set input:checked{background:var(--o)}#set input:checked::after{transform:translateX(18px)}
 #set input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 #set .cli{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px 0;align-items:center}#set .cli button{grid-row:1/span 2;grid-column:2;margin:0;min-height:40px}#s-cli-say{overflow-wrap:anywhere;user-select:text}
+#set h2+.cli{border-bottom:1px solid var(--line)}#set .cli .tabs{margin:0;gap:4px}#set .cli .tabs button{min-height:36px}
 #set .line{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
 #set .line button{min-height:44px;padding:0 14px;background:var(--quiet)}
 </style>
-<section id="set" hidden aria-label="設定">
-  <h2>設定</h2>
-  <label for="s-pin"><span>永遠在最上層</span><input type="checkbox" id="s-pin"><span class="mut">不會被其他視窗蓋住。切換時會重新載入，再回到右下角</span></label>
-  <label for="s-top"><span>小條放在螢幕最上面</span><input type="checkbox" id="s-top"><span class="mut">打開後馬上收成小條，移到螢幕上緣中間，可以左右拖。關掉就回到右下角</span></label>
-  <label for="s-keep"><span>關閉視窗後留在系統匣</span><input type="checkbox" id="s-keep"><span class="mut">由一個小常駐程式接手，關掉這裡會一起移除它</span></label>
-  <label for="s-fx"><span>動態光效</span><input type="checkbox" id="s-fx"><span class="mut">點陣球和邊框流光只在工作時播放，貓頭鷹閒置一分鐘後會停下來。關掉會換回簡單的圓環</span></label>
-  <label for="s-key"><span>快捷鍵 Alt + Shift + S</span><input type="checkbox" id="s-key"><span class="mut">在任何程式裡顯示或收起</span></label>
-  <label for="s-note"><span>跳出通知</span><input type="checkbox" id="s-note"><span class="mut">視窗收起時，工作完成、失敗或在等你才通知</span></label>
-  <label for="s-usage"><span>監看用量額度</span><input type="checkbox" id="s-usage"><span class="mut">在背景執行 Claude Code 內建的 /usage，不送訊息、不花額度。會要求「完整存取」權限</span></label>
-  <label for="s-code"><span>監看這台電腦的 Claude Code</span><input type="checkbox" id="s-code"><span class="mut">會要求「完整存取」權限。只讀取 .claude/projects 的工作紀錄，不寫入，也不上傳</span></label>
-  <div class="cli"><span>終端機版 claudetop</span><button id="s-cli" class="go-btn">安裝</button><span class="mut" id="s-cli-say"></span></div>
+<section id="set" hidden aria-label="設定" data-en-label="Settings">
+  <h2 data-en="Settings">設定</h2>
+  <div class="cli"><span>語言 Language</span><div class="tabs" id="s-lang"><button data-l="zh" lang="zh-Hant">中文</button><button data-l="en" lang="en">English</button></div></div>
+  <label for="s-pin"><span data-en="Always on top">永遠在最上層</span><input type="checkbox" id="s-pin"><span class="mut" data-en="Other windows never cover it. Switching reloads the board and puts it back at the lower right">不會被其他視窗蓋住。切換時會重新載入，再回到右下角</span></label>
+  <label for="s-top"><span data-en="Small bar at the top of the screen">小條放在螢幕最上面</span><input type="checkbox" id="s-top"><span class="mut" data-en="Shrinks to the small bar at the middle of the top edge, where you can slide it sideways. Turn off to go back to the lower right">打開後馬上收成小條，移到螢幕上緣中間，可以左右拖。關掉就回到右下角</span></label>
+  <label for="s-keep"><span data-en="Stay in the tray after closing">關閉視窗後留在系統匣</span><input type="checkbox" id="s-keep"><span class="mut" data-en="A small companion program takes over. Turning this off also removes it">由一個小常駐程式接手，關掉這裡會一起移除它</span></label>
+  <label for="s-fx"><span data-en="Motion effects">動態光效</span><input type="checkbox" id="s-fx"><span class="mut" data-en="The dotted orb and edge light play only during work, and the owl rests after an idle minute. Turn off for a plain ring">點陣球和邊框流光只在工作時播放，貓頭鷹閒置一分鐘後會停下來。關掉會換回簡單的圓環</span></label>
+  <label for="s-key"><span data-en="Shortcut Alt + Shift + S">快捷鍵 Alt + Shift + S</span><input type="checkbox" id="s-key"><span class="mut" data-en="Shows or hides the board from any program">在任何程式裡顯示或收起</span></label>
+  <label for="s-note"><span data-en="Notifications">跳出通知</span><input type="checkbox" id="s-note"><span class="mut" data-en="Only while the window is hidden, when work finishes, fails or waits for you">視窗收起時，工作完成、失敗或在等你才通知</span></label>
+  <label for="s-usage"><span data-en="Watch usage limits">監看用量額度</span><input type="checkbox" id="s-usage"><span class="mut" data-en="Runs Claude Code's own /usage in the background. It sends no message and costs nothing. Asks for full access">在背景執行 Claude Code 內建的 /usage，不送訊息、不花額度。會要求「完整存取」權限</span></label>
+  <label for="s-code"><span data-en="Watch Claude Code on this computer">監看這台電腦的 Claude Code</span><input type="checkbox" id="s-code"><span class="mut" data-en="Asks for full access. Only reads the session logs in .claude/projects, writes nothing and uploads nothing">會要求「完整存取」權限。只讀取 .claude/projects 的工作紀錄，不寫入，也不上傳</span></label>
+  <div class="cli"><span data-en="claudetop for the terminal">終端機版 claudetop</span><button id="s-cli" class="go-btn" data-en="Install">安裝</button><span class="mut" id="s-cli-say"></span></div>
   <p class="err" id="s-err" hidden></p>
-  <div class="line"><button id="s-dock">貼回右下角</button><button id="s-perm">管理權限</button><button id="s-close">完成</button></div>
+  <div class="line"><button id="s-dock" data-en="Back to the lower right">貼回右下角</button><button id="s-perm" data-en="Permissions">管理權限</button><button id="s-close" data-en="Done">完成</button></div>
 </section>
 
+<script>
+function speak(en) {                                                     // the fixed text: Chinese in the page, English in data-en and data-en-label
+  document.documentElement.lang = en ? "en" : "zh-Hant";
+  for (const e of document.querySelectorAll("[data-en]")) { e.dataset.zh ??= e.textContent; e.textContent = en ? e.dataset.en : e.dataset.zh; }
+  for (const e of document.querySelectorAll("[data-en-label]")) { e.dataset.zhLabel ??= e.getAttribute("aria-label") || e.title; const t = en ? e.dataset.enLabel : e.dataset.zhLabel; if (e.title) e.title = t; if (e.hasAttribute("aria-label")) e.setAttribute("aria-label", t); }
+}
+if (document.documentElement.lang === "en") speak(true);
+document.documentElement.classList.remove("wait");
+</script>
 <script type="module">
 {
 /* ---------- helpers ---------- */
@@ -219,12 +234,16 @@ const str = (v, n) => typeof v === "string" ? v.slice(0, n) : "";
 const ms = v => { const t = Date.parse(v); return Number.isFinite(t) ? t : 0; };
 const p2 = n => String(n).padStart(2, "0");
 const hm = t => { const d = new Date(t); return p2(d.getHours()) + ":" + p2(d.getMinutes()); };
-const WD = "日一二三四五六";
+/* every sentence the program writes is given in both languages, side by side */
+let EN = document.documentElement.lang === "en";
+const say = (zh, en) => EN ? en : zh;
+const WD = "日一二三四五六", WE = "Sun Mon Tue Wed Thu Fri Sat".split(" "), date = d => EN ? d.toLocaleDateString("en", { month: "short", day: "numeric" }) : `${d.getMonth() + 1}/${d.getDate()}`;
 const dayGap = t => Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
-const when = t => { const g = dayGap(t), d = new Date(t); return g === 0 ? hm(t) : g === 1 ? "明天 " + hm(t) : g === -1 ? "昨天 " + hm(t) : `${d.getMonth() + 1}/${d.getDate()} ${hm(t)}`; };
-const span = s => { s = Math.max(0, Math.round(s / 1000)); if (s < 60) return s + " 秒"; const m = Math.floor(s / 60); if (m < 60) return m + " 分"; const h = Math.floor(m / 60); return h < 24 ? h + " 小時" + (m % 60 ? " " + m % 60 + " 分" : "") : Math.floor(h / 24) + " 天"; };
+const when = t => { const g = dayGap(t), d = new Date(t); return g === 0 ? hm(t) : g === 1 || g === -1 ? say(g > 0 ? "明天 " : "昨天 ", WE[d.getDay()] + " ") + hm(t) : `${date(d)} ${hm(t)}`; };
+const span = s => { s = Math.max(0, Math.round(s / 1000)); if (s < 60) return s + say(" 秒", "s"); const m = Math.floor(s / 60); if (m < 60) return m + say(" 分", "m"); const h = Math.floor(m / 60); return h < 24 ? h + say(" 小時", "h") + (m % 60 ? " " + m % 60 + say(" 分", "m") : "") : Math.floor(h / 24) + say(" 天", "d"); };
+const inTime = s => say(span(s) + "後", "in " + span(s));
 const clock = s => { s = Math.max(0, Math.floor(s / 1000)); const h = Math.floor(s / 3600); return (h ? h + ":" : "") + (h ? p2(Math.floor(s / 60) % 60) : Math.floor(s / 60)) + ":" + p2(s % 60); };
-const SRC = { duet: "Duet", claude: "Claude", code: "Claude Code", auto: "排程" };
+const SRC = { duet: "Duet", claude: "Claude", code: "Claude Code" };
 const SILENT = 30 * 6e4;
 
 /* A ring is the board's one mark: arc turns while working, closed and still when idle. */
@@ -257,7 +276,7 @@ const mark = (size, j, f) => fx && orbLib ? orb(size, !!j && !matchMedia("(prefe
 /* the owl: one short act per mood. Nothing runs unless the small bar is on screen; asleep it needs only 8 frames a second */
 let party = null;
 const cheer = ok => { party = { kind: ok ? "done" : "fail", until: Date.now() + 4200 }; motion(); };
-const act = () => { const st = document.body.dataset.state; if (st === "wait") return "wait"; if (party && party.until > Date.now()) return party.kind; if (st !== "run") return "idle"; const t = jobs().find(j => !j.silent); return t && (t.auto || /查|搜|找|讀|看|檢|確認|測|驗/.test(t.step || "")) ? "look" : "type"; };
+const act = () => { const st = document.body.dataset.state; if (st === "wait") return "wait"; if (party && party.until > Date.now()) return party.kind; if (st !== "run") return "idle"; const t = jobs().find(j => !j.silent); return t && (t.auto || /查|搜|找|讀|看|檢|確認|測|驗|\b(search|look|read|find|check|review|test|verif|research|compar)/i.test(t.step || "")) ? "look" : "type"; };
 function pet(n) {
   const kind = act(), set = (id, v, o) => { const e = $("pet-" + id); if (e.getAttribute("transform") !== v) e.setAttribute("transform", v); if (o !== undefined) e.style.opacity = o; }, sq = (k, y = 74) => `translate(0 ${(y * (1 - k)).toFixed(2)}) scale(1 ${k.toFixed(3)})`;
   document.body.dataset.pet = kind; const still = n === null; if (still) n = .9;
@@ -318,15 +337,16 @@ const fires = (cron, from, days) => {
 };
 const words = new Map();
 const rhythm = t => {
-  if (!t.cron) return t.next ? "只跑一次" : "手動啟動";
+  if (!t.cron) return t.next ? say("只跑一次", "Runs once") : say("手動啟動", "Started by hand");
   if (words.has(t.cron)) return words.get(t.cron);
   const all = fires(t.cron, new Date().setHours(0, 0, 0, 0), 35), f = t.cron.trim().split(/\s+/).slice(-5);
   let s = t.cron;
   if (all.length) {
     const day0 = new Date(all[0]).toDateString(), ts = all.filter(x => new Date(x).toDateString() === day0), hs = ts.map(x => new Date(x).getHours());
-    const every = f[2] !== "*" ? "每月 " + [...new Set(all.map(x => new Date(x).getDate()))].sort((a, b) => a - b).join("、") + " 日" : f[4] !== "*" ? "每週" + [...new Set(all.map(x => new Date(x).getDay()))].sort().map(i => WD[i]).join("、") : "每天";
+    const dates = [...new Set(all.map(x => new Date(x).getDate()))].sort((a, b) => a - b), days = [...new Set(all.map(x => new Date(x).getDay()))].sort();
+    const every = f[2] !== "*" ? say("每月 " + dates.join("、") + " 日", "Monthly on day " + dates.join(", ")) : f[4] !== "*" ? say("每週" + days.map(i => WD[i]).join("、"), days.join("") === "12345" ? "Weekdays" : days.map(i => WE[i]).join(", ")) : say("每天", "Daily");
     const hourly = ts.length > 3 && hs.every((h, i) => !i || h === hs[i - 1] + 1);
-    s = every + " " + (ts.length <= 3 ? ts.map(hm).join("、") : hourly ? `${hm(ts[0])} 到 ${hm(ts.at(-1))} 每小時` : `${ts.length} 次，${hm(ts[0])} 到 ${hm(ts.at(-1))}`);
+    const a = hm(ts[0]), z = hm(ts.at(-1)); s = every + (ts.length <= 3 ? " " + ts.map(hm).join(say("、", ", ")) : hourly ? say(` ${a} 到 ${z} 每小時`, `, hourly ${a} to ${z}`) : say(` ${ts.length} 次，${a} 到 ${z}`, `, ${ts.length} times, ${a} to ${z}`));
   }
   words.set(t.cron, s); return s;
 };
@@ -338,10 +358,10 @@ let pulse = null, seenJob = 0;
 const jobs = () => {
   const now = Date.now(), out = [];
   for (const w of work) if (w.status === "running" || w.status === "waiting") out.push({ ...w, silent: now - w.updated > SILENT });
-  for (const a of autos) if (a.live) out.push({ id: a.id, title: a.name, step: "排程執行中", source: a.source, status: "running", start: a.fired, auto: true });
+  for (const a of autos) if (a.live) out.push({ id: a.id, title: a.name, step: say("排程執行中", "Scheduled run"), source: a.source, status: "running", start: a.fired, auto: true });
   out.push(...local);
   if (out.some(j => !j.silent)) seenJob = now;
-  else if (pulse && now - pulse.at < 36e4) out.push({ id: "pulse", title: "Claude 正在工作", step: `五小時用量從 ${pulse.from}% 升到 ${pulse.to}%，這項工作沒有回報內容`, source: "claude", status: "running", start: pulse.start });
+  else if (pulse && now - pulse.at < 36e4) out.push({ id: "pulse", title: say("Claude 正在工作", "Claude is working"), step: say(`五小時用量從 ${pulse.from}% 升到 ${pulse.to}%，這項工作沒有回報內容`, `Five-hour usage rose from ${pulse.from}% to ${pulse.to}%. This work does not report what it is`), source: "claude", status: "running", start: pulse.start });
   const rank = j => j.silent ? 3 : j.status === "waiting" ? 0 : j.auto ? 2 : 1;
   return out.sort((a, b) => rank(a) - rank(b) || b.start - a.start);
 };
@@ -349,8 +369,8 @@ const upcoming = () => autos.filter(a => a.on && a.next).sort((a, b) => a.next -
 
 /* ---------- drawing: each part is rebuilt only when its own data changed ---------- */
 const once = (key, sig, fn) => { sig = JSON.stringify(sig); if (drawn[key] !== sig) { drawn[key] = sig; fn(); } };
-const live = (e, kind, t) => { e.dataset[kind] = t; e.textContent = kind === "since" ? clock(Date.now() - t) : span(t - Date.now()) + "後"; return e; };
-const link = (e, url) => { if (typeof url === "string" && url.startsWith("https://")) { const a = el("a", "", "打開"); a.href = url; a.target = "_blank"; a.rel = "noopener"; a.style.color = "inherit"; e.append(" · ", a); } };
+const live = (e, kind, t) => { e.dataset[kind] = t; e.textContent = kind === "since" ? clock(Date.now() - t) : inTime(t - Date.now()); return e; };
+const link = (e, url) => { if (typeof url === "string" && url.startsWith("https://")) { const a = el("a", "", say("打開", "Open")); a.href = url; a.target = "_blank"; a.rel = "noopener"; a.style.color = "inherit"; e.append(" · ", a); } };
 
 function render() {
   const js = jobs(), act = js.filter(j => !j.silent), nx = upcoming();
@@ -360,60 +380,60 @@ function render() {
     const top = js.find(j => !j.silent), box = el("div"), rest = js.filter(j => j !== top);
     let r;
     if (top) {
-      box.append(el("p", "what", top.title), el("p", "step", (top.status === "waiting" ? "在等你：" : "") + (top.step || "進行中")));
-      const m = el("p", "meta mut", SRC[top.source] + (top.total ? ` · 第 ${top.done}/${top.total} 步` : "") + " · "); m.append(live(el("span"), "since", top.start)); link(m, top.url); box.append(m);
+      box.append(el("p", "what", top.title), el("p", "step", (top.status === "waiting" ? say("在等你：", "Waiting for you: ") : "") + (top.step || say("進行中", "In progress"))));
+      const m = el("p", "meta mut", SRC[top.source] + (top.total ? say(` · 第 ${top.done}/${top.total} 步`, ` · step ${top.done} of ${top.total}`) : "") + " · "); m.append(live(el("span"), "since", top.start)); link(m, top.url); box.append(m);
       const f = top.total ? top.done / top.total : 0;
       r = mark(88, top, f);
     } else {
-      box.append(el("p", "what", syncedAt || work.length ? "現在沒有工作在跑" : autoErr ? "讀不到排程" : "正在連線"));
-      const s = el("p", "step mut"); if (nx) { s.textContent = `下一個 ${when(nx.next)}：${nx.name}`; const m = el("p", "meta mut"); m.append(live(el("span"), "until", nx.next)); box.append(s, m); } else { s.textContent = autoErr ? "排程讀取失敗，原因在下方" : syncedAt ? "沒有排定的自動化流程" : "讀取你的排程和工作"; box.append(s); }
+      box.append(el("p", "what", syncedAt || work.length ? say("現在沒有工作在跑", "Nothing is running") : autoErr ? say("讀不到排程", "Cannot read the schedule") : say("正在連線", "Connecting")));
+      const s = el("p", "step mut"); if (nx) { s.textContent = say(`下一個 ${when(nx.next)}：`, `Next, ${when(nx.next)}: `) + nx.name; const m = el("p", "meta mut"); m.append(live(el("span"), "until", nx.next)); box.append(s, m); } else { s.textContent = autoErr ? say("排程讀取失敗，原因在下方", "The reason is below") : syncedAt ? say("沒有排定的自動化流程", "No automations are scheduled") : say("讀取你的排程和工作", "Reading your schedule and work"); box.append(s); }
       r = mark(88, null, 0);
     }
     $("now").replaceChildren(box, r);
-    $("more").replaceChildren(...rest.map(j => { const li = el("li"), a = el("div"); a.append(el("p", "cut", j.title), el("p", "cut mut", j.silent ? `${SRC[j.source]} · 超過 30 分鐘沒有回報，可能已結束` : `${SRC[j.source]} · ${j.step || "進行中"}`)); li.append(a); if (j.silent) { const b = el("button", "mut", "移除"); b.style.minHeight = "36px"; b.onclick = () => db?.doc("work/" + j.id).delete().catch(() => {}); li.append(b); } else li.append(live(el("span"), "since", j.start)); return li; }));
+    $("more").replaceChildren(...rest.map(j => { const li = el("li"), a = el("div"); a.append(el("p", "cut", j.title), el("p", "cut mut", j.silent ? `${SRC[j.source]} · ${say("超過 30 分鐘沒有回報，可能已結束", "Silent for 30 minutes, probably finished")}` : `${SRC[j.source]} · ${j.step || say("進行中", "In progress")}`)); li.append(a); if (j.silent) { const b = el("button", "mut", say("移除", "Remove")); b.style.minHeight = "36px"; b.onclick = () => db?.doc("work/" + j.id).delete().catch(() => {}); li.append(b); } else li.append(live(el("span"), "since", j.start)); return li; }));
     /* mini bar */
     $("bandp").style.transform = `scaleX(${top?.total ? top.done / top.total : 0})`;
-    $("m-a").textContent = top ? (act.length > 1 ? `(${act.length}) ` : "") + top.title : "閒置中";
-    $("m-b").textContent = top ? (top.status === "waiting" ? "在等你：" : "") + (top.step || "進行中") : nx ? `${when(nx.next)} ${nx.name}` : "沒有排定的流程";
+    $("m-a").textContent = top ? (act.length > 1 ? `(${act.length}) ` : "") + top.title : say("閒置中", "Idle");
+    $("m-b").textContent = top ? (top.status === "waiting" ? say("在等你：", "Waiting for you: ") : "") + (top.step || say("進行中", "In progress")) : nx ? `${when(nx.next)} ${nx.name}` : say("沒有排定的流程", "Nothing scheduled");
     $("m-p").style.transform = `scaleX(${top?.total ? top.done / top.total : 0})`;
   });
-  const u5 = now5("five"), uw = now5("week"), sum = limits.at ? `五小時 ${Math.round(u5?.pct || 0)}%，每週 ${uw ? Math.round(uw.pct) + "%" : "—"}` : "";
+  const u5 = now5("five"), uw = now5("week"), sum = limits.at ? say("五小時 ", "5-hour ") + Math.round(u5?.pct || 0) + say("%，每週 ", "%, weekly ") + (uw ? Math.round(uw.pct) + "%" : "—") : "";
   once("usage", [limits, split, useErr, duet, promo, duetNow()?.fresh, Math.floor(Date.now() / 6e5), fullOk, inApp, trayOn, !!u5?.reset, !!uw?.reset, store.get("usage", false)], () => { meters(); $("m-u").hidden = !limits.at; for (const [id, x] of [["m-5", u5], ["m-7", uw]]) { const c = $(id), v = x?.pct || 0; c.className = v >= 85 ? "hot" : ""; c.querySelectorAll("i")[1].textContent = Math.round(v) + "%"; c.querySelector("s").style.transform = `translateX(${v - 100}%)`; } });
   once("plan", [plan2, new Date().toDateString()], planRow);
   once("strip", [autos.map(a => [a.id, a.on, a.cron, a.next]), Math.floor(Date.now() / 3e5)], strip);
   once("list", [autos, filter, autoErr, dayGap(syncedAt)], list);
   once("done", [autos.map(a => [a.id, a.ended, a.ok]), work, !!syncedAt, !!autoErr, new Date().toDateString()], past);
   document.getElementById("b-sync").classList.toggle("busy", pulling);
-  $("sync").textContent = syncedAt ? `${hm(syncedAt)} 更新` : autoErr ? "更新失敗" : "更新中";
+  $("sync").textContent = syncedAt ? say(`${hm(syncedAt)} 更新`, `Updated ${hm(syncedAt)}`) : autoErr ? say("更新失敗", "Update failed") : say("更新中", "Updating");
   tray(state, act, nx, sum, limits.at ? (u5?.pct || 0) / 100 : null); mirror(); tick(); motion(); if (syncedAt || limits.at) later("snap", 2000, snapshot);
 }
 function strip() {
   const now = Date.now(), all = [];
   for (const a of autos) if (a.on) { const f = a.cron ? fires(a.cron, now, 1) : a.next && a.next - now < 864e5 && a.next > now ? [a.next] : []; for (const t of f) all.push([t, a.name]); }
   all.sort((a, b) => a[0] - b[0]);
-  const pos = t => (t - now) / 864e5 * 100 + "%", mid = new Date().setHours(24, 0, 0, 0), u = el("u", "", "明天"); u.style.left = pos(mid);
+  const pos = t => (t - now) / 864e5 * 100 + "%", mid = new Date().setHours(24, 0, 0, 0), u = el("u", "", say("明天", "Tomorrow")); u.style.left = pos(mid);
   const by = new Map(); for (const [t, n] of all) { const k = Math.round(t / 9e5); by.set(k, [...(by.get(k) || []), [t, n]]); }
-  $("strip").replaceChildren(...((mid - now) / 864e5 < .88 ? [u] : []), ...[...by.values()].map(g => { const i = el("i"); i.style.left = pos(g[0][0]); i.style.height = Math.min(40, 14 + g.length * 8) + "px"; i.title = g.map(([t, n]) => hm(t) + " " + n).join("\n"); return i; }));
-  const ax = [el("span", "", "現在")]; for (let h = 1; h < 24; h++) { const t = new Date().setMinutes(0, 0, 0) + h * 36e5; if (new Date(t).getHours() % 6 === 0 && (t - now) / 864e5 > .17 && (t - now) / 864e5 < .96) { const s = el("span", "", hm(t)); s.style.left = pos(t); ax.push(s); } }
-  $("axis").replaceChildren(...ax); $("n-next").textContent = autos.length ? `會跑 ${all.length} 次` : "";
+  $("strip").replaceChildren(...((mid - now) / 864e5 < say(.88, .8) ? [u] : []), ...[...by.values()].map(g => { const i = el("i"); i.style.left = pos(g[0][0]); i.style.height = Math.min(40, 14 + g.length * 8) + "px"; i.title = g.map(([t, n]) => hm(t) + " " + n).join("\n"); return i; }));
+  const ax = [el("span", "", say("現在", "Now"))]; for (let h = 1; h < 24; h++) { const t = new Date().setMinutes(0, 0, 0) + h * 36e5; if (new Date(t).getHours() % 6 === 0 && (t - now) / 864e5 > .17 && (t - now) / 864e5 < .96) { const s = el("span", "", hm(t)); s.style.left = pos(t); ax.push(s); } }
+  $("axis").replaceChildren(...ax); $("n-next").textContent = autos.length ? say(`會跑 ${all.length} 次`, all.length + (all.length === 1 ? " run" : " runs")) : "";
 }
-const ERR = { needs_reauth: "Claude Code Remote 的登入過期了，請到 Claude 設定的連接器重新連接", server_not_connected: "這個帳號還沒連上 Claude Code Remote，請到 Claude 設定的連接器確認", approval_required: "需要你允許讀取排程清單", consent_required: "需要你允許讀取排程清單", not_in_manifest: "你沒有允許這個頁面讀取排程清單", blocked_by_policy: "目前無法讀取排程清單", server_unavailable: "Claude 暫時沒有回應，稍後會自動再試", none: "這個畫面讀不到排程，請在 Claude 裡打開" };
+const ERR = () => { const allow = say("需要你允許讀取排程清單", "Allow reading your scheduled tasks first"); return { needs_reauth: say("Claude Code Remote 的登入過期了，請到 Claude 設定的連接器重新連接", "Claude Code Remote needs you to sign in again. Reconnect it under Connectors in Claude's settings"), server_not_connected: say("這個帳號還沒連上 Claude Code Remote，請到 Claude 設定的連接器確認", "This account is not connected to Claude Code Remote. Check Connectors in Claude's settings"), approval_required: allow, consent_required: allow, not_in_manifest: say("你沒有允許這個頁面讀取排程清單", "You have not allowed this page to read your scheduled tasks"), blocked_by_policy: say("目前無法讀取排程清單", "Scheduled tasks cannot be read right now"), server_unavailable: say("Claude 暫時沒有回應，稍後會自動再試", "Claude is not answering. The board will try again by itself"), none: say("這個畫面讀不到排程，請在 Claude 裡打開", "Open this page in Claude to see your schedule") }; };
 function list() {
   const rows = autos.filter(a => filter === "all" || a.source === filter).sort((a, b) => b.live - a.live || b.on - a.on || (a.next || 9e15) - (b.next || 9e15)), out = [];
-  if (autoErr) { const li = el("li", "empty"); li.append(el("p", "err", ERR[autoErr] || "讀取排程時出錯（" + autoErr + "）")); const b = el("button", "go-btn", "再試一次"); b.onclick = () => pull(true); li.append(b); out.push(li); }
+  if (autoErr) { const li = el("li", "empty"); li.append(el("p", "err", ERR()[autoErr] || say(`讀取排程時出錯（${autoErr}）`, `Reading the schedule failed (${autoErr})`))); const b = el("button", "go-btn", say("再試一次", "Try again")); b.onclick = () => pull(true); li.append(b); out.push(li); }
   for (const a of rows) {
     const li = el("li", a.live ? "live" : !a.on ? "off" : a.ok === false ? "bad" : a.ok ? "ok" : "");
-    li.append(el("span", "dot"), el("span", "cut", a.name), el("span", "when", a.live ? "執行中" : !a.on ? "暫停" : a.next ? when(a.next) : "—"), el("span", "sub mut cut", `${SRC[a.source]} · ${rhythm(a)}`));
-    const r = el("span", "sub r mut"); if (a.live) live(r, "since", a.fired); else if (a.ok === false) r.textContent = "上次失敗"; else if (a.on && a.next > Date.now()) live(r, "until", a.next); li.append(r); li.title = a.name; out.push(li);
+    li.append(el("span", "dot"), el("span", "cut", a.name), el("span", "when", a.live ? say("執行中", "Running") : !a.on ? say("暫停", "Paused") : a.next ? when(a.next) : "—"), el("span", "sub mut cut", `${SRC[a.source]} · ${rhythm(a)}`));
+    const r = el("span", "sub r mut"); if (a.live) live(r, "since", a.fired); else if (a.ok === false) r.textContent = say("上次失敗", "Last run failed"); else if (a.on && a.next > Date.now()) live(r, "until", a.next); li.append(r); li.title = a.name; out.push(li);
   }
-  if (!out.length) out.push(el("li", "empty", syncedAt ? "這一類沒有流程" : "讀取中"));
-  $("list").replaceChildren(...out); $("n-auto").textContent = autos.length ? `${autos.filter(a => a.on).length} 個啟用中` : "";
+  if (!out.length) out.push(el("li", "empty", syncedAt ? say("這一類沒有流程", "None of this kind") : say("讀取中", "Loading")));
+  $("list").replaceChildren(...out); $("n-auto").textContent = autos.length ? autos.filter(a => a.on).length + say(" 個啟用中", " active") : "";
 }
 let seen = null;
 function past() {
   const a = [...autos.filter(a => a.ended).map(a => ({ k: a.id + a.ended, title: a.name, src: a.source, end: a.ended, took: a.ended - a.fired, ok: a.ok !== false })),
     ...work.filter(w => w.status === "done" || w.status === "failed").map(w => ({ k: w.id + w.updated, title: w.title, src: w.source, end: w.updated, took: w.updated - w.start, ok: w.status === "done" }))].sort((x, y) => y.end - x.end).slice(0, 8);
-  $("done").replaceChildren(...(a.length ? a.map(x => { const li = el("li", (x.ok ? "ok" : "bad") + (seen && !seen.has(x.k) ? " new" : "")); li.append(el("span", "dot"), el("span", "cut", x.title), el("span", "when", when(x.end)), el("span", "sub mut", SRC[x.src]), el("span", "sub r mut", (x.ok ? "完成，" : "失敗，") + "花了 " + span(x.took))); return li; }) : [el("li", "empty", syncedAt || autoErr ? "還沒有紀錄" : "讀取中")]));
+  $("done").replaceChildren(...(a.length ? a.map(x => { const li = el("li", (x.ok ? "ok" : "bad") + (seen && !seen.has(x.k) ? " new" : "")); li.append(el("span", "dot"), el("span", "cut", x.title), el("span", "when", when(x.end)), el("span", "sub mut", SRC[x.src]), el("span", "sub r mut", (x.ok ? say("完成，花了 ", "Done in ") : say("失敗，花了 ", "Failed after ")) + span(x.took))); return li; }) : [el("li", "empty", syncedAt || autoErr ? say("還沒有紀錄", "Nothing yet") : say("讀取中", "Loading"))]));
   if (syncedAt) seen = new Set(a.map(x => x.k));
 }
 /* one clock for every running label: each second only while something runs on screen, otherwise every 30 s, none when hidden */
@@ -422,7 +442,7 @@ function tick() {
   clearTimeout(clockId); if (document.hidden) return;
   const n = Date.now();
   for (const e of document.querySelectorAll("[data-since]")) e.textContent = clock(n - e.dataset.since);
-  for (const e of document.querySelectorAll("[data-until]")) e.textContent = e.dataset.until > n ? span(e.dataset.until - n) + "後" : "即將開始";
+  for (const e of document.querySelectorAll("[data-until]")) e.textContent = e.dataset.until > n ? inTime(e.dataset.until - n) : say("即將開始", "soon");
   clockId = setTimeout(tick, document.body.dataset.state !== "idle" && document.body.dataset.mode === "full" ? 1000 - n % 1000 : 3e4);
 }
 
@@ -431,7 +451,7 @@ const mcpP = claude.use("mcp").catch(() => null);
 let pulling = false, fails = 0, pulled = false;
 const shape = t => {
   const r = t.last_run || {}, fired = ms(r.fired_at), ended = ms(r.finished_at), st = str(r.status, 60);
-  return { id: str(t.id, 80), name: str(t.name, 80) || "未命名流程", cron: str(t.cron_expression, 120), next: ms(t.next_run_at) || ms(t.run_once_at), on: !!t.enabled && !t.suspension_reason, source: t.hearth_channel_id ? "duet" : "claude",
+  return { id: str(t.id, 80), name: str(t.name, 80) || say("未命名流程", "Unnamed automation"), cron: str(t.cron_expression, 120), next: ms(t.next_run_at) || ms(t.run_once_at), on: !!t.enabled && !t.suspension_reason, source: t.hearth_channel_id ? "duet" : "claude",
     fired, ended, ok: ended ? !/FAIL|ERROR|TIMEOUT|CANCEL/.test(st) : null, live: !!fired && !ended && !/SUCCEED|FAIL|CANCEL|SKIP/.test(st) && Date.now() - fired < 2 * 36e5 };
 };
 async function pull(byHand) {
@@ -441,7 +461,7 @@ async function pull(byHand) {
     const got = []; let cursor;
     for (let i = 0; i < 4; i++) { const r = await mcp.callTool("Claude Code Remote", "list_triggers", cursor ? { limit: 100, cursor } : { limit: 100 }, { cache: false }), p = r.payload; got.push(...(p?.data || [])); cursor = p?.has_more && p.next_cursor; if (!cursor) break; }
     const was = new Map(autos.map(a => [a.id, a])); autos = got.map(shape);
-    if (pulled) for (const a of autos) { const b = was.get(a.id); if (a.ended && b && b.ended !== a.ended) { cheer(a.ok !== false); note(a.ok === false ? `${a.name}：執行失敗` : `${a.name}：完成，花了 ${span(a.ended - a.fired)}`); } }
+    if (pulled) for (const a of autos) { const b = was.get(a.id); if (a.ended && b && b.ended !== a.ended) { cheer(a.ok !== false); note(a.name + (a.ok === false ? say("：執行失敗", ": failed") : say("：完成，花了 ", ": done in ") + span(a.ended - a.fired))); } }
     syncedAt = Date.now(); pulled = true; autoErr = null; fails = 0;
   } catch (e) { const c = e?.code || "upstream_error"; fails++; if (fails > 1 || !e?.retryable) autoErr = c; if (/reauth|not_connected|approval|consent|policy|manifest/.test(c)) autos = []; }
   pulling = false; render(); plan();
@@ -466,22 +486,22 @@ claude.use("db").catch(() => null).then(d => {
   let first = true;
   d.collection("work").orderBy("updatedAt", "desc").limit(30).onSnapshot(s => {
     const was = new Map(work.map(w => [w.id, w.status]));
-    work = s.docs.map(x => { const v = x.data() || {}, total = Math.max(0, Math.min(99, Number(v.total) || 0)); return { id: x.id, title: str(v.title, 80) || "未命名工作", step: str(v.step, 120), source: SRC[v.source] ? v.source : "claude", status: ["running", "waiting", "done", "failed"].includes(v.status) ? v.status : "running", total, done: Math.max(0, Math.min(total, Number(v.done) || 0)), start: ms(v.startedAt) || ms(v.updatedAt) || Date.now(), updated: ms(v.updatedAt) || ms(v.startedAt), url: str(v.url, 400) }; });
-    if (!first) for (const w of work) if (was.get(w.id) !== w.status) { if (w.status === "done") { cheer(true); note(`${w.title}：完成`); } if (w.status === "failed") { cheer(false); note(`${w.title}：失敗`); } if (w.status === "waiting") note(`${w.title}：在等你，${w.step}`); }
+    work = s.docs.map(x => { const v = x.data() || {}, total = Math.max(0, Math.min(99, Number(v.total) || 0)); return { id: x.id, title: str(v.title, 80) || say("未命名工作", "Unnamed job"), step: str(v.step, 120), source: SRC[v.source] ? v.source : "claude", status: ["running", "waiting", "done", "failed"].includes(v.status) ? v.status : "running", total, done: Math.max(0, Math.min(total, Number(v.done) || 0)), start: ms(v.startedAt) || ms(v.updatedAt) || Date.now(), updated: ms(v.updatedAt) || ms(v.startedAt), url: str(v.url, 400) }; });
+    if (!first) for (const w of work) if (was.get(w.id) !== w.status) { if (w.status === "done") { cheer(true); note(w.title + say("：完成", ": done")); } if (w.status === "failed") { cheer(false); note(w.title + say("：失敗", ": failed")); } if (w.status === "waiting") note(w.title + say("：在等你，", ": waiting for you. ") + w.step); }
     first = false; render();
   }, () => {});
 });
 
 /* ---------- source 3: Claude Code on this computer, off until switched on ---------- */
 let codeFull = 0, codeHot = new Map(), codeCold = new Map();
-const TOOL = { Bash: "執行指令", Edit: "修改檔案", Write: "寫檔案", MultiEdit: "修改檔案", NotebookEdit: "修改筆記本", Read: "讀檔案", Grep: "搜尋程式碼", Glob: "找檔案", WebFetch: "讀網頁", WebSearch: "上網查資料", Task: "交給子代理", Agent: "交給子代理" };
+const TOOL = { Bash: ["執行指令", "Running a command"], PowerShell: ["執行指令", "Running a command"], Edit: ["修改檔案", "Editing"], Write: ["寫檔案", "Writing"], MultiEdit: ["修改檔案", "Editing"], NotebookEdit: ["修改筆記本", "Editing a notebook"], Read: ["讀檔案", "Reading"], Grep: ["搜尋程式碼", "Searching the code"], Glob: ["找檔案", "Finding files"], WebFetch: ["讀網頁", "Reading a web page"], WebSearch: ["上網查資料", "Searching the web"], Task: ["交給子代理", "Handing over to a subagent"], Agent: ["交給子代理", "Handing over to a subagent"] };
 function readLog(text) {
   let step = "", title = "", over = false, busy = false, cwd = "", start = 0; const L = text.trimEnd().split("\n");
   for (let i = L.length - 1; i >= 0 && !(step && title); i--) {
     let o; try { o = JSON.parse(L[i]); } catch { continue; }
     cwd ||= str(o.cwd, 300); const c = o.message?.content;
-    if (o.type === "assistant" && !step && !o.isSidechain) { const t = Array.isArray(c) && c.findLast(x => x.type === "tool_use"); if (t) { busy = !L.slice(i + 1).some(x => x.includes('"tool_result"') && x.includes(t.id)); const f = str(t.input?.file_path, 300).split(/[\\/]/).pop(); step = (TOOL[t.name] || "使用 " + str(t.name, 40)) + (t.input?.description ? "：" + str(t.input.description, 60) : f ? "：" + f : ""); } else { step = "整理回覆"; over = o.message?.stop_reason === "end_turn"; } }
-    if (o.type === "user" && !o.isMeta && !o.isSidechain) { const t = typeof c === "string" ? c : Array.isArray(c) ? c.find(x => x.type === "text")?.text : ""; if (t && !/^\s*</.test(t)) { title = t.trim().split("\n")[0].slice(0, 60); start = ms(o.timestamp); if (!step) step = "思考中"; } }
+    if (o.type === "assistant" && !step && !o.isSidechain) { const t = Array.isArray(c) && c.findLast(x => x.type === "tool_use"); if (t) { busy = !L.slice(i + 1).some(x => x.includes('"tool_result"') && x.includes(t.id)); const f = str(t.input?.file_path, 300).split(/[\\/]/).pop(); const colon = say("：", ": "); step = (TOOL[t.name] ? say(...TOOL[t.name]) : say("使用 ", "Using ") + str(t.name, 40)) + (t.input?.description ? colon + str(t.input.description, 60) : f ? colon + f : ""); } else { step = say("整理回覆", "Writing the reply"); over = o.message?.stop_reason === "end_turn"; } }
+    if (o.type === "user" && !o.isMeta && !o.isSidechain) { const t = typeof c === "string" ? c : Array.isArray(c) ? c.find(x => x.type === "text")?.text : ""; if (t && !/^\s*</.test(t)) { title = t.trim().split("\n")[0].slice(0, 60); start = ms(o.timestamp); if (!step) step = say("思考中", "Thinking"); } }
   }
   return { step, title, over, cwd, start, busy };
 }
@@ -497,11 +517,11 @@ async function code() {
     const out = [];
     for (const [p, h] of codeHot) {
       const s = await fs.stat(p).catch(() => null); if (!s || n - s.mtimeMs > 36e5) { codeHot.delete(p); continue; }
-      if (s.mtimeMs !== h.m) { h.m = s.mtimeMs; h.info = s.size < 3e6 ? readLog(await fs.readFile(p, "utf8")) : { step: "進行中", title: "", cwd: h.info?.cwd || "", start: h.info?.start || s.birthtimeMs }; }
+      if (s.mtimeMs !== h.m) { h.m = s.mtimeMs; h.info = s.size < 3e6 ? readLog(await fs.readFile(p, "utf8")) : { step: say("進行中", "In progress"), title: "", cwd: h.info?.cwd || "", start: h.info?.start || s.birthtimeMs }; }
       if (!h.info.over && n - s.mtimeMs < (h.info.busy ? 18e5 : 18e4)) out.push({ id: p, title: h.info.title || (h.info.cwd.split(/[\\/]/).pop() || "Claude Code"), step: h.info.step, source: "code", status: "running", start: h.info.start || s.birthtimeMs });
     }
     local = out; $("s-err").hidden = true;
-  } catch (e) { local = []; const m = String(e?.message || ""); $("s-err").textContent = m.startsWith("ENOENT") ? "這台電腦上還沒有 Claude Code 的工作紀錄。" : "讀不到 Claude Code 的紀錄：" + m; $("s-err").hidden = false; if (m.startsWith("EPERM")) { store.set("code", false); $("s-code").checked = false; render(); return; } }
+  } catch (e) { local = []; const m = String(e?.message || ""); $("s-err").textContent = m.startsWith("ENOENT") ? say("這台電腦上還沒有 Claude Code 的工作紀錄。", "This computer has no Claude Code sessions yet.") : say("讀不到 Claude Code 的紀錄：", "Cannot read Claude Code's logs: ") + m; $("s-err").hidden = false; if (m.startsWith("EPERM")) { store.set("code", false); $("s-code").checked = false; render(); return; } }
   render(); later("code", document.hidden ? 1e4 : local.length ? 2500 : 6000, code);
 }
 
@@ -521,11 +541,11 @@ const readUsage = text => text.split(/\r?\n/).flatMap(l => { const m = /^\W*Curr
 const planRows = q => { const one = (k, w) => w && w.utilization != null ? [{ k, pct: Math.max(0, Math.min(100, Number(w.utilization) || 0)), reset: ms(w.resets_at) }] : []; return [...one("five", q.five_hour), ...one("week", q.seven_day), ...(Array.isArray(q.model_scoped) ? q.model_scoped : []).flatMap(w => one("week:" + str(w.display_name, 30), w))]; };
 /* where the week went, as the server splits it */
 let split = [];
-const KINDS = { Chats: "對話", "Claude Code": "Claude Code", Cowork: "Cowork", Other: "其他" };
+const KINDS = { Chats: "對話", Other: "其他" }, kind = n => EN ? n : KINDS[n] || n;
 /* The reply has a promo_credits field. It has been seen empty on an account that did have Claude Duet credit; this reads it as soon as it is filled. Money comes as { amount_minor, exponent } or a plain number. */
 const money = v => v && typeof v === "object" ? Number(v.amount_minor) / 10 ** (Number(v.exponent) || 0) : v == null ? NaN : Number(v);
 function takeCredit(q) {
-  split = (q.seven_day_breakdown?.rows || []).filter(w => Number(w?.percent_of_limit) > 0).slice(0, 5).map(w => ({ name: KINDS[w.display_name] || str(w.display_name, 20), pct: Number(w.percent_of_limit) })).sort((a, b) => b.pct - a.pct);
+  split = (q.seven_day_breakdown?.rows || []).filter(w => Number(w?.percent_of_limit) > 0).slice(0, 5).map(w => ({ name: str(w.display_name, 20), pct: Number(w.percent_of_limit) })).sort((a, b) => b.pct - a.pct);
   const p = q.promo_credits; tell({ promoCredits: p == null ? "empty" : JSON.stringify(p).slice(0, 900) }); if (p == null) return;
   const all = [p].flat().flatMap(x => x && typeof x === "object" ? [x, ...Object.values(x).flat().filter(y => y && typeof y === "object")] : []);
   for (const x of all) { const total = money(x.limit ?? x.total ?? x.granted ?? x.amount), used = x.used != null || x.spent != null ? money(x.used ?? x.spent) : total - money(x.remaining ?? x.balance), reset = ms(x.resets_at ?? x.reset_at ?? x.expires_at); if (total > 0 && used >= 0 && reset > Date.now()) { const v = { used, total, reset, ends: duet?.ends || 9e15, at: Date.now(), auto: true }; if (duet?.used !== used || !duet?.auto) db?.doc("account/duet").set(v).catch(() => {}); duet = v; return; } }
@@ -550,7 +570,7 @@ async function usage() {
         const old = limits; limits = { rows, at: Date.now() }; useErr = "";
         const f0 = old.rows.find(x => x.k === "five"), f1 = rows.find(x => x.k === "five");
         if (f0 && f1 && f1.pct > f0.pct && Math.abs(f1.reset - f0.reset) < 6e5 && limits.at - old.at < 12e5 && seenJob < old.at && !work.some(w => w.updated > old.at) && !autos.some(a => a.ended > old.at)) pulse = { at: limits.at, start: pulse && limits.at - pulse.at < 36e4 ? pulse.start : old.at, from: Math.round(f0.pct), to: Math.round(f1.pct) };
-        for (const [k, n] of [["five", "五小時"], ["week", "每週"]]) for (const line of [95, 80]) { const a = old.rows.find(x => x.k === k)?.pct ?? 100, b = rows.find(x => x.k === k)?.pct ?? 0; if (a < line && b >= line) { note(`${n}額度已用 ${Math.round(b)}%`); break; } }
+        for (const [k, n] of [["five", say("五小時額度已用 ", "Five-hour limit used: ")], ["week", say("每週額度已用 ", "Weekly limit used: ")]]) for (const line of [95, 80]) { const a = old.rows.find(x => x.k === k)?.pct ?? 100, b = rows.find(x => x.k === k)?.pct ?? 0; if (a < line && b >= line) { note(n + Math.round(b) + "%"); break; } }
         if (JSON.stringify(old.rows) !== JSON.stringify(rows) || limits.at - old.at > 9e5) db?.doc("account/usage").set({ rows, at: limits.at }).catch(() => {});
       }
     }
@@ -560,28 +580,28 @@ async function usage() {
   const next = Math.min(...limits.rows.map(x => x.reset - Date.now()).filter(t => t > 0), 9e9) + 15e3;
   later("usage", Math.min(next, useErr ? 9e5 : document.hidden ? 18e4 : 12e4), usage);
 }
-const UERR = { login: "Claude Code 還沒登入。打開終端機執行 claude，登入後按上方的更新。", nocli: "找不到 Claude Code。先安裝並登入 Claude Code，再按上方的更新。", odd: "這次沒讀到用量，15 分鐘後會自動再試。", paid: "這個版本的 /usage 會花額度，所以已經自動關掉監看。", perm: "沒有「完整存取」權限，讀不到用量。" };
+const UERR = () => ({ login: say("Claude Code 還沒登入。打開終端機執行 claude，登入後按上方的更新。", "Claude Code is not signed in. Run claude in a terminal, sign in, then press refresh above."), nocli: say("找不到 Claude Code。先安裝並登入 Claude Code，再按上方的更新。", "Claude Code was not found. Install it and sign in, then press refresh above."), odd: say("這次沒讀到用量，15 分鐘後會自動再試。", "The usage could not be read this time. The board tries again in 15 minutes."), paid: say("這個版本的 /usage 會花額度，所以已經自動關掉監看。", "In this version /usage costs credit, so watching was turned off."), perm: say("沒有「完整存取」權限，讀不到用量。", "Without full access the usage cannot be read.") });
 function meters() {
   const box = [], five = now5("five"), week = now5("week"), ago = limits.at;
-  const cell = (name, x, none) => { const d = el("div", x && x.pct >= 85 ? "hot" : ""), b = el("div", "bar2"), i = el("i"); const s = el("s"); i.style.transform = `translateX(${(x?.pct || 0) - 100}%)`; s.append(i); b.append(s); const m = el("div", "mut"); if (x?.reset) m.append(live(el("span"), "until", x.reset), x.reset - Date.now() > 864e5 ? `重置，${when(x.reset)}` : "重置"); else m.textContent = none; d.append(el("div", "mut", name), el("b", "", x ? Math.round(x.pct) + "%" : "—"), b, m); return d; };
-  if (ago) { box.push(cell("五小時已用", five || { pct: 0 }, "還沒開始計時"), cell("每週已用", week, "沒有資料")); for (const x of limits.rows) if (x.k.startsWith("week:") && x.pct > 0) { const d = el("div", "slim mut"); d.append(el("span", "", `${x.k.slice(5)} 每週`), el("span", "", Math.round(x.pct) + "%")); box.push(d); } }
-  if (split.length) { const d = el("div", "slim mut"); d.append(el("span", "", "本週用在"), el("span", "", split.map(x => `${x.name} ${Math.round(x.pct)}%`).join("，"))); box.push(d); }
+  const cell = (name, x, none) => { const d = el("div", x && x.pct >= 85 ? "hot" : ""), b = el("div", "bar2"), i = el("i"); const s = el("s"); i.style.transform = `translateX(${(x?.pct || 0) - 100}%)`; s.append(i); b.append(s); const m = el("div", "mut"); if (x?.reset) m.append(say("", "Resets "), live(el("span"), "until", x.reset), say("重置", ""), x.reset - Date.now() > 864e5 ? say("，", ", ") + when(x.reset) : ""); else m.textContent = none; d.append(el("div", "mut", name), el("b", "", x ? Math.round(x.pct) + "%" : "—"), b, m); return d; };
+  if (ago) { box.push(cell(say("五小時已用", "5-hour used"), five || { pct: 0 }, say("還沒開始計時", "Not started yet")), cell(say("每週已用", "Weekly used"), week, say("沒有資料", "No data"))); for (const x of limits.rows) if (x.k.startsWith("week:") && x.pct > 0) { const d = el("div", "slim mut"); d.append(el("span", "", x.k.slice(5) + say(" 每週", " weekly")), el("span", "", Math.round(x.pct) + "%")); box.push(d); } }
+  if (split.length) { const d = el("div", "slim mut"); d.append(el("span", "", say("本週用在", "This week went to")), el("span", "", split.map(x => `${kind(x.name)} ${Math.round(x.pct)}%`).join(say("，", ", ")))); box.push(d); }
   const du = duetNow();
   if (du) {
-    const d = el("div", "duet"), h = el("div", "mut"), a = el("a", "", "看最新"); a.href = "https://claude.ai/settings/usage"; a.target = "_blank"; a.rel = "noopener"; a.style.color = "var(--link)";
-    h.append(el("span", "", "Duet 額度"), du.fresh ? el("span", "", `US$${du.used.toFixed(2)} / ${du.total}`) : a); d.append(h);
-    if (du.fresh) { const b = el("div", "bar2"), s = el("s"), i = el("i"), f = el("div", "mut"); i.style.transform = `translateX(${Math.min(100, du.used / du.total * 100) - 100}%)`; s.append(i); b.append(s); f.append(`${when(du.reset)} 重置`); if (!du.auto) f.append(`，截至 ${when(du.at)}，`, a); d.append(b, f); }
-    else d.append(el("div", "mut", `已重置，下次 ${when(du.reset)}`));
+    const d = el("div", "duet"), h = el("div", "mut"), a = el("a", "", say("看最新", "look it up")); a.href = "https://claude.ai/settings/usage"; a.target = "_blank"; a.rel = "noopener"; a.style.color = "var(--link)"; const b1 = el("button", "", say("輸入", "enter it")); b1.onclick = () => { const q = $("dform"); q.hidden = !q.hidden; if (!q.hidden) { $("d-used").value = ""; $("d-of").textContent = "/ " + du.total; $("d-used").focus(); } };
+    h.append(el("span", "", say("Duet 額度", "Duet credit")), du.fresh ? el("span", "", `US$${du.used.toFixed(2)} / ${du.total}`) : a); d.append(h);
+    if (du.fresh) { const b = el("div", "bar2"), s = el("s"), i = el("i"), f = el("div", "mut say"); i.style.transform = `translateX(${Math.min(100, du.used / du.total * 100) - 100}%)`; s.append(i); b.append(s); f.append(say(`${when(du.reset)} 重置`, `Resets ${when(du.reset)}`)); if (!du.auto) f.append(say(`，截至 ${when(du.at)}，`, `, as of ${when(du.at)}:`), a, say("或", "or"), b1); d.append(b, f); }
+    else { const f = el("div", "mut say", say(`已重置，下次 ${when(du.reset)}，`, `Reset. Next on ${when(du.reset)}:`)); f.append(b1); d.append(f); }
     box.push(d);
   }
-  $("meters").replaceChildren(...box); $("u-at").replaceChildren(...(promo && promo.until > Date.now() ? [el("span", "chip", str(promo.label, 20))] : ago ? ["對話和 Claude Code 共用"] : []));
+  $("meters").replaceChildren(...box); $("u-at").replaceChildren(...(promo && promo.until > Date.now() ? [el("span", "chip", str(promo.label, 20))] : ago ? [say("對話和 Claude Code 共用", "Shared by chats and Claude Code")] : []));
   const c = $("ucard"), on = store.get("usage", false) && fullOk; c.hidden = on ? !useErr : inApp ? !trayOn : !!ago;
   if (!c.hidden) {
-    if (on) c.replaceChildren(el("p", "", UERR[useErr]));
-    else if (!inApp) c.replaceChildren(el("p", "", "用量由桌面版讀取。在桌面版的狀態板打開用量監看後，這裡也會同步。"));
+    if (on) c.replaceChildren(el("p", "", UERR()[useErr]));
+    else if (!inApp) c.replaceChildren(el("p", "", say("用量由桌面版讀取。在桌面版的狀態板打開用量監看後，這裡也會同步。", "The desktop board reads the usage. Turn on usage watching there and it shows here too.")));
     else {
-      const b = el("button", "go-btn", "開啟用量監看"); b.onclick = async () => { b.disabled = true; const s = await desk.permissions.request(["full-access"]).catch(() => ({})); if (s["full-access"] === "granted") { store.set("usage", true); store.set("code", true); $("s-usage").checked = $("s-code").checked = true; useErr = ""; await dress(); } else { b.disabled = false; $("ucard").append(el("p", "err", "沒有拿到「完整存取」權限，可以到設定的「管理權限」打開。")); } };
-      c.replaceChildren(el("p", "", "用 Claude Code 內建的 /usage 讀五小時和每週額度，不送訊息、不花額度。"), el("p", "", "這需要「完整存取」權限，也會一起顯示這台電腦上 Claude Code 正在做的事。只讀取，不改檔案。"), b);
+      const b = el("button", "go-btn", say("開啟用量監看", "Watch usage")); b.onclick = async () => { b.disabled = true; const s = await desk.permissions.request(["full-access"]).catch(() => ({})); if (s["full-access"] === "granted") { store.set("usage", true); store.set("code", true); $("s-usage").checked = $("s-code").checked = true; useErr = ""; await dress(); } else { b.disabled = false; $("ucard").append(el("p", "err", say("沒有拿到「完整存取」權限，可以到設定的「管理權限」打開。", "Full access was not granted. You can allow it under Permissions in the settings."))); } };
+      c.replaceChildren(el("p", "", say("用 Claude Code 內建的 /usage 讀五小時和每週額度，不送訊息、不花額度。", "Reads the five-hour and weekly limits with Claude Code's own /usage. It sends no message and costs nothing.")), el("p", "", say("這需要「完整存取」權限，也會一起顯示這台電腦上 Claude Code 正在做的事。只讀取，不改檔案。", "This needs full access, and also shows what Claude Code is doing on this computer. It only reads and changes no files.")), b);
     }
   }
 }
@@ -590,13 +610,15 @@ let duet = null, promo = null;
 const duetNow = () => { if (!duet || !(duet.total > 0) || duet.ends < Date.now()) return null; let reset = duet.reset, fresh = true; while (reset < Date.now()) { reset += 6048e5; fresh = false; } return { ...duet, reset, fresh, used: fresh ? duet.used : 0 }; };
 /* renewal: one date from the person, later ones worked out */
 const renewal = () => { if (!/^\d{4}-\d\d-\d\d$/.test(plan2?.renews || "")) return 0; const [y, m, d] = plan2.renews.split("-").map(Number), today = new Date().setHours(0, 0, 0, 0), step = plan2.cycle === "year" ? 12 : 1; for (let i = 0; i < 600; i += step) { const last = new Date(y, m + i, 0).getDate(), t = new Date(y, m - 1 + i, Math.min(d, last)).getTime(); if (t >= today) return t; } return 0; };
-function planRow() { const t = renewal(), n = dayGap(t), d = new Date(t); $("p-text").textContent = t ? `${str(plan2.plan, 20) || "Pro"} 續約：${d.getMonth() + 1}/${d.getDate()}（${WD[d.getDay()]}），${n === 0 ? "就是今天" : n + " 天後"}` : "Pro 續約日還沒設定"; $("p-edit").textContent = t ? "修改" : "設定"; if (t && n <= 3 && store.get("renewNote", 0) !== t && document.hidden && store.get("note", false)) { store.set("renewNote", t); note(n === 0 ? "Pro 今天續約" : `Pro ${n} 天後續約`); } }
+function planRow() { const t = renewal(), n = dayGap(t), d = new Date(t); $("p-text").textContent = t ? say(`${str(plan2.plan, 20) || "Pro"} 續約：${date(d)}（${WD[d.getDay()]}），${n === 0 ? "就是今天" : n + " 天後"}`, `${str(plan2.plan, 20) || "Pro"} renews ${WE[d.getDay()]}, ${date(d)}, ${n === 0 ? "today" : n === 1 ? "tomorrow" : `in ${n} days`}`) : say("Pro 續約日還沒設定", "No Pro renewal date yet"); $("p-edit").textContent = t ? say("修改", "Change") : say("設定", "Set"); if (t && n <= 3 && store.get("renewNote", 0) !== t && document.hidden && store.get("note", false)) { store.set("renewNote", t); note(n === 0 ? say("Pro 今天續約", "Pro renews today") : say(`Pro ${n} 天後續約`, n === 1 ? "Pro renews tomorrow" : `Pro renews in ${n} days`)); } }
+/* no tool hands out this figure yet, so it can be typed in; a figure from Claude Code takes over by itself */
+$("dform").onsubmit = async e => { e.preventDefault(); const du = duetNow(), used = Number($("d-used").value); if (!du || !(used >= 0)) return; const v = { used: Math.min(used, du.total), total: du.total, reset: du.reset, ends: duet.ends, at: Date.now() }; try { if (!db) throw 0; await db.doc("account/duet").set(v); duet = { ...v, auto: false }; $("dform").hidden = true; render(); } catch { $("d-of").textContent = say("沒有存成功，請再按一次儲存。", "Not saved. Press Save again."); } };
 $("p-edit").onclick = () => { const f = $("pform"); f.hidden = !f.hidden; if (!f.hidden) { $("p-date").value = store.get("planDraft", "") || plan2?.renews || ""; $("p-cycle").value = plan2?.cycle === "year" ? "year" : "month"; } };
 $("p-date").oninput = e => store.set("planDraft", e.target.value);
-$("pform").onsubmit = async e => { e.preventDefault(); const v = { renews: $("p-date").value, cycle: $("p-cycle").value, plan: plan2?.plan || "Pro" }; try { if (!db) throw 0; await db.doc("account/plan").set(v); plan2 = v; store.set("planDraft", ""); $("pform").hidden = true; render(); } catch { $("p-text").textContent = "沒有存成功，請再按一次儲存。"; } };
+$("pform").onsubmit = async e => { e.preventDefault(); const v = { renews: $("p-date").value, cycle: $("p-cycle").value, plan: plan2?.plan || "Pro" }; try { if (!db) throw 0; await db.doc("account/plan").set(v); plan2 = v; store.set("planDraft", ""); $("pform").hidden = true; render(); } catch { $("p-text").textContent = say("沒有存成功，請再按一次儲存。", "Not saved. Press Save again."); } };
 
 /* ---------- the companion: a small Windows program that shows the icon while this window is closed ---------- */
-const KEEP = "2", FONT = 3581472, diag = {}; let tie = null, keepErr = "", keepBusy = false, mirrored = "", homeDir = "";
+const KEEP = "3", FONT = 3581472, diag = {}; let tie = null, keepErr = "", keepBusy = false, mirrored = "", homeDir = "";
 /* never under AppData: Claude is a packaged app, and Windows keeps what it writes there in a private copy that the shell cannot open */
 const keepDir = () => homeDir + "\\.claude-board", keepExe = () => keepDir() + "\\ClaudeBoardTray.exe";
 const tell = o => { Object.assign(diag, o); later("diag", 3000, () => db?.doc("account/diag").set({ ...diag, at: new Date().toISOString() }).catch(() => {})); };
@@ -604,8 +626,8 @@ let coming = {};
 function mirror() {
   if (!fullOk || !homeDir || !tie && !store.get("cli", false)) return;
   const now = Date.now(), key = syncedAt + "/" + Math.floor(now / 3e5), next = coming.key === key ? coming.list : autos.filter(a => a.on).flatMap(a => (a.cron ? fires(a.cron, now, 7) : a.next > now ? [a.next] : []).map(t => ({ t, name: a.name }))).sort((a, b) => a.t - b.t).slice(0, 200), du = duetNow(); coming = { key, list: next };
-  const body = JSON.stringify({ usageAt: limits.at, rows: limits.rows, next, renew: renewal(), duet: du ? { used: du.used, total: du.total, reset: du.reset, at: du.at } : null,
-    jobs: [...work.filter(w => (w.status === "running" || w.status === "waiting") && now - w.updated < SILENT).map(w => ({ id: w.id, title: w.title, step: w.step, source: w.source, status: w.status, start: w.start, done: w.done, total: w.total })), ...autos.filter(a => a.live).map(a => ({ id: a.id, title: a.name, step: "排程執行中", source: a.source, status: "running", start: a.fired, auto: true }))],
+  const body = JSON.stringify({ lang: EN ? "en" : "zh", usageAt: limits.at, rows: limits.rows, next, renew: renewal(), duet: du ? { used: du.used, total: du.total, reset: du.reset, at: du.at } : null,
+    jobs: [...work.filter(w => (w.status === "running" || w.status === "waiting") && now - w.updated < SILENT).map(w => ({ id: w.id, title: w.title, step: w.step, source: w.source, status: w.status, start: w.start, done: w.done, total: w.total })), ...autos.filter(a => a.live).map(a => ({ id: a.id, title: a.name, step: say("排程執行中", "Scheduled run"), source: a.source, status: "running", start: a.fired, auto: true }))],
     past: [...autos.filter(a => a.ended).map(a => ({ title: a.name, source: a.source, end: a.ended, took: a.ended - a.fired, ok: a.ok !== false })), ...work.filter(w => w.status === "done" || w.status === "failed").map(w => ({ title: w.title, source: w.source, end: w.updated, took: w.updated - w.start, ok: w.status === "done" }))].sort((a, b) => b.end - a.end).slice(0, 10) });
   if (body === mirrored) return; mirrored = body;
   later("mirror", 1200, async () => { const f = keepDir() + "\\state"; try { await desk.fs.writeFile(f + ".tmp", body, "utf8"); await desk.fs.rename(f + ".tmp", f + ".json"); } catch { mirrored = ""; } });
@@ -613,20 +635,20 @@ function mirror() {
 async function keep() {
   if (!store.get("keep", false) || !fullOk || keepBusy || tie) return; keepBusy = true; keepErr = "";
   try {
-    if (await desk.os.platform() !== "win32") throw Error("只支援 Windows");
+    if (await desk.os.platform() !== "win32") throw Error(say("只支援 Windows", "This works on Windows only"));
     homeDir ||= await desk.os.homedir(); const dir = keepDir(), exe = keepExe(), fs = desk.fs, run = (c, t = 6e4) => desk.childProcess.exec(c, { cwd: dir, timeout: t });
     const read = f => fs.readFile(dir + "\\" + f, "utf8").catch(() => ""), [built, ver, last, err] = await Promise.all([fs.exists(exe), read("version.txt"), read("resident.txt"), read("error.txt"), fs.rm(dir + "\\remove.flag", { force: true }).catch(() => {})]), have = built && ver.trim() === KEEP;
     tell({ resident: (last || "never took over").slice(0, 60), lastError: (err || "none").slice(0, 300) }); if (!have) await fs.mkdir(dir, { recursive: true });
     let go = exe;
     if (!have) {                                                         // the old companion stays up until the new one is built and takes over by itself
-      const src = await fetch("tray.cs.txt").then(r => r.ok ? r.text() : Promise.reject(Error("讀不到程式原始碼")));
+      const src = await fetch("tray.cs.txt").then(r => r.ok ? r.text() : Promise.reject(Error(say("讀不到程式原始碼", "The program's source could not be read"))));
       await fs.writeFile(dir + "\\tray.cs", src, "utf8");
       let out = null; go = dir + "\\ClaudeBoardTray.new.exe";
       for (const bits of ["Framework64", "Framework"]) { out = await run(`"%WINDIR%\\Microsoft.NET\\${bits}\\v4.0.30319\\csc.exe" /nologo /codepage:65001 /target:winexe /optimize+ /r:System.Web.Extensions.dll /out:ClaudeBoardTray.new.exe tray.cs`); if (out.code === 0) break; }
       tell({ build: out.code, buildSays: (out.stdout + out.stderr).slice(-600) });
       if (out.code !== 0) {                                              // a build from a moment ago may be in the middle of taking over
         let done = false; for (let i = 0; i < 8 && !done; i++) { await new Promise(r => later("swap", 1000, r)); done = (await fs.readFile(dir + "\\version.txt", "utf8").catch(() => "")).trim() === KEEP; }
-        if (!done) throw Error("編譯沒有成功"); go = exe;
+        if (!done) throw Error(say("編譯沒有成功", "The build did not succeed")); go = exe;
       }
     }
     const launch = () => run(`explorer.exe "${go}"`, 15e3).catch(() => {});  // started by the Windows shell, so it outlives this window
@@ -639,7 +661,7 @@ async function keep() {
       if (have) later("launch", 1200, launch);                            // it answers at once when it is running
       later("up", 3e4, () => done(false));
     });
-    stop("launch"); if (!up) throw Error("Windows 沒有把常駐程式啟動起來");
+    stop("launch"); if (!up) throw Error(say("Windows 沒有把常駐程式啟動起來", "Windows did not start the companion"));
     mirrored = ""; tell({ keep: "running", version: KEEP }); if (!have) keepCard(true);
     sendFace(dir, exe, run);
   } catch (e) { keepErr = String(e?.message || e).slice(0, 200); tell({ keep: keepErr }); keepCard(false); }
@@ -659,42 +681,42 @@ async function sendFace(dir, exe, run) {
 }
 /* ---------- claudetop: the board for a terminal, one small program next to claude.exe ---------- */
 const CLI = "3"; let cliBusy = false;
-function cliRow(say, bad) { const on = store.get("cli", false), b = $("s-cli"); b.disabled = cliBusy; b.textContent = cliBusy ? "處理中" : on ? "移除" : "安裝"; b.style.cssText = on ? "background:var(--quiet);color:var(--ink)" : ""; $("s-cli-say").textContent = say || (on ? "已安裝，打開終端機輸入 claudetop，按 q 離開" : "裝好後在終端機打 claudetop 就能全螢幕監看，按 q 離開"); $("s-cli-say").classList.toggle("err", !!bad); }
+function cliRow(msg, bad) { const on = store.get("cli", false), b = $("s-cli"); b.disabled = cliBusy; b.textContent = cliBusy ? say("處理中", "Working") : on ? say("移除", "Remove") : say("安裝", "Install"); b.style.cssText = on ? "background:var(--quiet);color:var(--ink)" : ""; $("s-cli-say").textContent = msg || (on ? say("已安裝，打開終端機輸入 claudetop，按 q 離開", "Installed. Type claudetop in a terminal; q quits") : say("裝好後在終端機打 claudetop 就能全螢幕監看，按 q 離開", "Then type claudetop in a terminal to watch full screen; q quits")); $("s-cli-say").classList.toggle("err", !!bad); }
 async function cli(pressed) {
   if (cliBusy || !fullOk && !pressed || !pressed && !store.get("cli", false)) return;
-  if (!fullOk) { const s = await desk.permissions.request(["full-access"]).catch(() => ({})); if (s["full-access"] !== "granted") return cliRow("沒有拿到「完整存取」權限。", true); fullOk = true; }
-  const off = pressed && store.get("cli", false); cliBusy = true; if (pressed) cliRow(); let say = "", bad = false;
+  if (!fullOk) { const s = await desk.permissions.request(["full-access"]).catch(() => ({})); if (s["full-access"] !== "granted") return cliRow(say("沒有拿到「完整存取」權限。", "Full access was not granted."), true); fullOk = true; }
+  const off = pressed && store.get("cli", false); cliBusy = true; if (pressed) cliRow(); let msg = "", bad = false;
   try {
-    if (await desk.os.platform() !== "win32") throw Error("只支援 Windows");
+    if (await desk.os.platform() !== "win32") throw Error(say("只支援 Windows", "This works on Windows only"));
     homeDir ||= await desk.os.homedir(); const fs = desk.fs, dir = keepDir(), bin = homeDir + "\\.local\\bin", exe = bin + "\\claudetop.exe", mark = dir + "\\claudetop.txt", run = c => desk.childProcess.exec(c, { cwd: dir, timeout: 6e4 });
     if (off) { await fs.rm(exe, { force: true }); await fs.rm(mark, { force: true }).catch(() => {}); store.set("cli", false); tell({ cli: "removed" }); }
     else {
-      if (await fs.exists(exe) && !await fs.exists(mark)) throw Error("這台電腦已經有另一個 claudetop，沒有動它");
+      if (await fs.exists(exe) && !await fs.exists(mark)) throw Error(say("這台電腦已經有另一個 claudetop，沒有動它", "This computer already has a different claudetop, which was left alone"));
       const [there, made] = await Promise.all([fs.exists(exe), fs.readFile(mark, "utf8").catch(() => "")]), old = !there || made.trim() !== CLI;
       if (!old && !pressed && store.get("cliPath", false)) { cliBusy = false; return cliRow(); }
       await fs.rm(exe + ".old", { force: true }).catch(() => {});
       if (old) {
-        const src = await fetch("top.cs.txt").then(r => r.ok ? r.text() : Promise.reject(Error("讀不到程式原始碼"))); let out = null;
+        const src = await fetch("top.cs.txt").then(r => r.ok ? r.text() : Promise.reject(Error(say("讀不到程式原始碼", "The program's source could not be read")))); let out = null;
         await fs.mkdir(dir, { recursive: true }); await fs.mkdir(bin, { recursive: true }); await fs.writeFile(dir + "\\top.cs", src, "utf8");
         for (const bits of ["Framework64", "Framework"]) { out = await run(`"%WINDIR%\\Microsoft.NET\\${bits}\\v4.0.30319\\csc.exe" /nologo /codepage:65001 /optimize+ /r:System.Core.dll /r:System.Web.Extensions.dll /out:claudetop.new.exe top.cs`); if (out.code === 0) break; }
-        tell({ cliBuild: out.code, cliSays: (out.stdout + out.stderr).slice(-500) }); if (out.code !== 0) throw Error("編譯沒有成功");
+        tell({ cliBuild: out.code, cliSays: (out.stdout + out.stderr).slice(-500) }); if (out.code !== 0) throw Error(say("編譯沒有成功", "The build did not succeed"));
         if (await fs.exists(exe)) await fs.rename(exe, exe + ".old");      // Windows lets a running program be renamed, not overwritten
         await fs.copyFile(dir + "\\claudetop.new.exe", exe); await fs.rm(dir + "\\claudetop.new.exe", { force: true }).catch(() => {}); await fs.writeFile(mark, CLI, "utf8");
       }
       store.set("cli", true); const found = (await run("where claudetop")).code === 0; store.set("cliPath", found); mirrored = ""; mirror(); tell({ cli: found ? "on path" : "not on path" });
-      if (!found) say = `已安裝，但還要做一次設定：在終端機輸入 ${exe} --add-path，重開終端機後就能直接打 claudetop`;
+      if (!found) msg = say(`已安裝，但還要做一次設定：在終端機輸入 ${exe} --add-path，重開終端機後就能直接打 claudetop`, `Installed, with one step left: run ${exe} --add-path in a terminal, then open a new one and type claudetop`);
     }
-  } catch (e) { bad = true; say = (off ? "移除不了，先關掉正在跑的 claudetop：" : "沒有裝好：") + String(e?.message || e).slice(0, 160); tell({ cli: say }); }
-  cliBusy = false; if (pressed || say) cliRow(say, bad); else cliRow();
+  } catch (e) { bad = true; msg = (off ? say("移除不了，先關掉正在跑的 claudetop：", "Not removed. Close claudetop first: ") : say("沒有裝好：", "Not installed: ")) + String(e?.message || e).slice(0, 160); tell({ cli: msg }); }
+  cliBusy = false; if (pressed || msg) cliRow(msg, bad); else cliRow();
 }
 /* one card for offer, failure and success */
 function keepCard(ok) {
   const c = $("setup"); c.hidden = false;
-  if (ok) { const b = el("button", "go-btn", "知道了"); b.onclick = () => { c.hidden = true; }; c.replaceChildren(el("h2", "", "常駐程式已經在執行"), el("p", "", "現在可以關閉視窗，約兩秒後時鐘旁邊會出現常駐圖示。第一次可能在「^」裡，把它拖出來就會一直顯示。"), b); return; }
-  const b = el("button", "go-btn", keepErr ? "再試一次" : "安裝常駐程式"), no = el("button", "mut", "不用"); no.style.cssText = "min-height:44px;padding:0 14px";
-  b.onclick = async () => { b.disabled = true; b.textContent = "安裝中"; if (!await wantKeep() && !keepErr) { b.disabled = false; b.textContent = "再試一次"; c.append(el("p", "err", "沒有拿到「完整存取」權限。")); } };
+  if (ok) { const b = el("button", "go-btn", say("知道了", "Got it")); b.onclick = () => { c.hidden = true; }; c.replaceChildren(el("h2", "", say("常駐程式已經在執行", "The companion is running")), el("p", "", say("現在可以關閉視窗，約兩秒後時鐘旁邊會出現常駐圖示。第一次可能在「^」裡，把它拖出來就會一直顯示。", "You can close the window now. The icon appears next to the clock after about two seconds. At first it may be behind ^; drag it out and it stays.")), b); return; }
+  const b = el("button", "go-btn", keepErr ? say("再試一次", "Try again") : say("安裝常駐程式", "Install the companion")), no = el("button", "mut", say("不用", "No thanks")); no.style.cssText = "min-height:44px;padding:0 14px";
+  b.onclick = async () => { b.disabled = true; b.textContent = say("安裝中", "Installing"); if (!await wantKeep() && !keepErr) { b.disabled = false; b.textContent = say("再試一次", "Try again"); c.append(el("p", "err", say("沒有拿到「完整存取」權限。", "Full access was not granted."))); } };
   no.onclick = () => { store.set("keepNo", true); store.set("keep", false); $("s-keep").checked = false; keepErr = ""; c.hidden = true; };
-  c.replaceChildren(el("h2", "", keepErr ? "常駐程式沒有裝好" : "關閉視窗後，圖示也留在系統匣"), el("p", keepErr ? "err" : "", keepErr || "Claude 的小程式一關視窗就整個結束，所以需要一個很小的常駐程式接手，顯示用量和下一個排程。"), el("p", "mut", "會用 Windows 內建的編譯器在這台電腦做出來，放在使用者資料夾的 .claude-board。到設定關掉就會移除。"), b, no);
+  c.replaceChildren(el("h2", "", keepErr ? say("常駐程式沒有裝好", "The companion is not installed") : say("關閉視窗後，圖示也留在系統匣", "Keep the icon after closing the window")), el("p", keepErr ? "err" : "", keepErr || say("Claude 的小程式一關視窗就整個結束，所以需要一個很小的常駐程式接手，顯示用量和下一個排程。", "Claude's apps end when their window closes, so a very small companion takes over and shows your usage and the next automation.")), el("p", "mut", say("會用 Windows 內建的編譯器在這台電腦做出來，放在使用者資料夾的 .claude-board。到設定關掉就會移除。", "It is built on this computer with the compiler that ships with Windows, in .claude-board in your user folder. Turning it off in the settings removes it.")), b, no);
 }
 async function unkeep() {
   if (!homeDir) homeDir = await desk.os.homedir().catch(() => ""); if (!homeDir) return;
@@ -723,7 +745,7 @@ const paint = () => { const k = [face.state, face.state === "run" ? face.frac.to
 const spin = async () => { if (!trayOn || face.state !== "run") return; turn = (turn + 1) % 8; await paint(); later("spin", 800, spin); };
 function tray(state, act, nx, sum, five) {
   if (!trayOn) return;
-  const top = act[0], tip = (top ? (act.length > 1 ? `進行中 ${act.length} 件：` : "") + `${top.title}，${top.status === "waiting" ? "在等你：" : ""}${top.step || "進行中"}` : nx ? `閒置，下一個 ${when(nx.next)} ${nx.name}` : "閒置").slice(0, sum ? 72 : 100) + (sum ? "｜" + sum : ""), frac = state === "idle" ? five === null ? null : Math.round(five * 20) / 20 : top?.total ? top.done / top.total : .3, sig = state + frac + tip;
+  const top = act[0], tip = (top ? (act.length > 1 ? say(`進行中 ${act.length} 件：`, `${act.length} running: `) : "") + top.title + say("，", ", ") + (top.status === "waiting" ? say("在等你：", "waiting for you: ") : "") + (top.step || say("進行中", "in progress")) : nx ? say("閒置，下一個 ", "Idle, next ") + when(nx.next) + " " + nx.name : say("閒置", "Idle")).slice(0, sum ? 72 : 100) + (sum ? say("｜", " | ") + sum : ""), frac = state === "idle" ? five === null ? null : Math.round(five * 20) / 20 : top?.total ? top.done / top.total : .3, sig = state + frac + tip;
   if (sig === traySig) return; traySig = sig; face = { state, tip, frac }; stop("spin"); paint();
   if (state === "run" && !calm.matches) later("spin", 800, spin);
 }
@@ -776,10 +798,10 @@ async function dress() {
   const ask = wants().filter(p => st[p] === "prompt"), no = ["overlay", "menu-bar"].filter(p => st[p] === "denied"), c = $("setup");
   c.hidden = !ask.length && !no.length;
   if (!c.hidden) {
-    document.body.dataset.mode = "full"; const b = el("button", "go-btn", ask.length ? "允許並開始" : "打開權限設定");
+    document.body.dataset.mode = "full"; const b = el("button", "go-btn", ask.length ? say("允許並開始", "Allow and start") : say("打開權限設定", "Open permissions"));
     b.onclick = async () => { b.disabled = true; try { if (ask.length) await desk.permissions.request(ask); else await desk.permissions.manage(); } catch {} dress(); };
-    const NAME = { overlay: "浮動視窗", "menu-bar": "系統匣圖示", shortcuts: "快捷鍵", notifications: "通知", "full-access": "完整存取" };
-    c.replaceChildren(el("h2", "", ask.length ? "還差一步才能常駐" : "系統匣圖示被關掉了"), el("p", "", ask.length ? `需要你允許：${ask.map(k => NAME[k]).join("、")}。狀態板每次更新後，Claude 都會再問一次。` : "把「系統匣圖示」和「浮動視窗」打開，狀態板才能待在時鐘旁邊。"), el("p", "", "沒允許系統匣圖示之前，關閉視窗會讓狀態板整個結束。"), b);
+    const NAME = { overlay: say("浮動視窗", "floating window"), "menu-bar": say("系統匣圖示", "tray icon"), shortcuts: say("快捷鍵", "shortcut"), notifications: say("通知", "notifications"), "full-access": say("完整存取", "full access") };
+    c.replaceChildren(el("h2", "", ask.length ? say("還差一步才能常駐", "One more step") : say("系統匣圖示被關掉了", "The tray icon is turned off")), el("p", "", ask.length ? say(`需要你允許：${ask.map(k => NAME[k]).join("、")}。狀態板每次更新後，Claude 都會再問一次。`, `Please allow: ${ask.map(k => NAME[k]).join(", ")}. Claude asks again after each update of the board.`) : say("把「系統匣圖示」和「浮動視窗」打開，狀態板才能待在時鐘旁邊。", "Turn on the tray icon and the floating window so that the board can stay next to the clock.")), el("p", "", say("沒允許系統匣圖示之前，關閉視窗會讓狀態板整個結束。", "Until the tray icon is allowed, closing the window ends the board.")), b);
   }
   if (c.hidden && trayOn && !store.get("keep", false) && !store.get("keepNo", false)) keepCard(false);
   render();
@@ -802,27 +824,29 @@ async function asApp() {
   for (const [id, key, dflt, perm] of [["s-pin", "pin", true], ["s-key", "key", false, "shortcuts"], ["s-note", "note", false, "notifications"], ["s-code", "code", false, "full-access"], ["s-usage", "usage", false, "full-access"], ["s-fx", "fx", true]]) {
     const box = $(id); box.checked = store.get(key, dflt);
     box.onchange = async () => {
-      if (box.checked && perm) { const s = await desk.permissions.request([perm]).catch(() => ({})); if (s[perm] !== "granted") { box.checked = false; $("s-err").textContent = "沒有拿到權限，可以按「管理權限」打開。"; $("s-err").hidden = false; return; } }
+      if (box.checked && perm) { const s = await desk.permissions.request([perm]).catch(() => ({})); if (s[perm] !== "granted") { box.checked = false; $("s-err").textContent = say("沒有拿到權限，可以按「管理權限」打開。", "Not granted. You can allow it under Permissions."); $("s-err").hidden = false; return; } }
       $("s-err").hidden = true; store.set(key, box.checked);
       if (key === "key" && !box.checked) desk.globalShortcut.unregister("Alt+Shift+S").catch(() => {});
       if (key === "code" && !box.checked) code(); else if (key === "usage" && !box.checked) { stop("usage"); meters(); } else if (key === "fx") { fx = box.checked; drawn.now = ""; render(); } else if (key !== "note") dress();
     };
   }
   cliRow(); $("s-cli").onclick = () => cli(true);
+  const shown = () => { for (const b of $("s-lang").children) b.setAttribute("aria-pressed", (b.dataset.l === "en") === EN); }; shown();
+  $("s-lang").onclick = e => { const l = e.target.dataset?.l; if (!l || (l === "en") === EN) return; store.set("lang", l); EN = l === "en"; speak(EN); shown(); words.clear(); for (const h of codeHot.values()) h.m = 0; for (const k of Object.keys(drawn)) if (k !== "ready") delete drawn[k]; $("s-err").hidden = true; traySig = ""; cliRow(); render(); code(); dress(); };
   $("s-top").checked = atTop();
   $("s-top").onchange = async e => { store.set("top", e.target.checked); if (e.target.checked) await mode("mini"); else { store.set("topX", .5); await dock(); } };
   $("s-keep").checked = store.get("keep", false);
-  $("s-keep").onchange = async e => { const box = e.target, on = box.checked; box.disabled = true; if (on) { if (!await wantKeep()) { box.checked = false; store.set("keep", false); $("s-err").textContent = keepErr || "沒有拿到「完整存取」權限。"; $("s-err").hidden = false; } } else { store.set("keep", false); store.set("keepNo", true); await unkeep(); } box.disabled = false; };
+  $("s-keep").onchange = async e => { const box = e.target, on = box.checked; box.disabled = true; if (on) { if (!await wantKeep()) { box.checked = false; store.set("keep", false); $("s-err").textContent = keepErr || say("沒有拿到「完整存取」權限。", "Full access was not granted."); $("s-err").hidden = false; } } else { store.set("keep", false); store.set("keepNo", true); await unkeep(); } box.disabled = false; };
   await dress();
 }
 async function asPage() {
   const c = $("setup"), s = await desk?.install?.state().catch(() => "unavailable");
-  c.hidden = false; const t = el("h2", "", "放到工作列右側"), p = el("p");
+  c.hidden = false; const t = el("h2", "", say("放到工作列右側", "Put it next to the clock")), p = el("p");
   if (s === "available" || (s === "installed" && desk.install.open)) {
-    const b = el("button", "go-btn", s === "installed" ? "打開桌面版" : "安裝"); p.textContent = "裝好後會變成時鐘旁邊的橘色圓環，點一下打開，再點一下收起。";
-    b.onclick = () => desk.install[s === "installed" ? "open" : "request"]().then(r => { if (r === "installed") p.textContent = "安裝中。完成後會在開始功能表看到「Claude 狀態板」。"; if (r === "failed") p.textContent = "沒有裝成功，請再按一次。"; }, () => {});
+    const b = el("button", "go-btn", s === "installed" ? say("打開桌面版", "Open the desktop board") : say("安裝", "Install")); p.textContent = say("裝好後會變成時鐘旁邊的橘色圓環，點一下打開，再點一下收起。", "It becomes an orange ring next to the clock. Click it to open the board, click again to put it away.");
+    b.onclick = () => desk.install[s === "installed" ? "open" : "request"]().then(r => { if (r === "installed") p.textContent = say(`安裝中。完成後會在開始功能表看到「${document.title}」。`, `Installing. Look for "${document.title}" in the Start menu afterwards.`); if (r === "failed") p.textContent = say("沒有裝成功，請再按一次。", "The installation did not work. Please press again."); }, () => {});
     c.replaceChildren(t, p, b);
-  } else { p.textContent = "在電腦的 Claude 桌面版打開這一頁，就會出現安裝按鈕。"; c.replaceChildren(t, p); }
+  } else { p.textContent = say("在電腦的 Claude 桌面版打開這一頁，就會出現安裝按鈕。", "Open this page in the Claude desktop app on your computer to see the Install button."); c.replaceChildren(t, p); }
 }
 claude.use("desktop").catch(() => null).then(d => { desk = d; return d?.fs ? asApp() : asPage(); }).catch(console.error);
 
@@ -852,7 +876,7 @@ document.addEventListener("visibilitychange", () => {
   render(); if (inApp) { keep(); code(); if (Date.now() - limits.at > 12e4) usage(); }
 });
 pull();
-setTimeout(() => { if (!syncedAt && !autoErr && !work.length) $("now").querySelector(".step").textContent = "還在等 Claude 回應。如果跳出授權視窗，請按允許。"; }, 1e4);
+setTimeout(() => { if (!syncedAt && !autoErr && !work.length) $("now").querySelector(".step").textContent = say("還在等 Claude 回應。如果跳出授權視窗，請按允許。", "Still waiting for Claude. If a permission window appears, please allow it."); }, 1e4);
 }
 </script>
 </body>

@@ -4,7 +4,7 @@
 
 A small window for the corner of your Windows desktop that shows what Claude is doing, how much of your limits is used, and which scheduled tasks run next. A terminal version, `claudetop`, works in the manner of `htop`.
 
-![The full panel: working on the left, waiting for you on the right](images/board.png)
+![The full panel: working on the left, waiting for you on the right](images/board.en.png)
 
 > A personal project. It is not made or endorsed by Anthropic. Claude is a trademark of Anthropic.
 
@@ -17,14 +17,14 @@ A small window for the corner of your Windows desktop that shows what Claude is 
 - **Small bar:** shrinks to a strip at the lower right or the top of the screen, with an owl that acts out what is going on.
 - **Terminal:** type `claudetop` to watch full screen.
 
-![The small bar in five states: idle, writing, researching, waiting for you, done](images/bar.png)
+![The small bar in five states: idle, writing, researching, waiting for you, done](images/bar.en.png)
 
 ## Which one to install
 
 | | Terminal: `claudetop` | Desktop board |
 |---|---|---|
 | Good for | People who live in a terminal | People who want a window and a tray icon |
-| Language | English and Traditional Chinese | Traditional Chinese only, for now |
+| Language | English and Traditional Chinese | English and Traditional Chinese |
 | How | One command | Ask Claude to create it, then press Install |
 | Usage limits | Yes | Yes |
 | Claude Code on this computer | Yes | Yes |
@@ -86,11 +86,13 @@ It starts in Chinese when Windows is in Chinese, and in English otherwise.
 The board is a Claude artifact. Each person creates their own copy, so your data stays yours.
 
 1. Start a chat with Claude and paste [this request](docs/publish-prompt.en.md). Claude creates the board for you.
-2. Open the new artifact in the **Claude desktop app** and press 安裝 (Install) on the page.
-3. In the board, press 允許並開始 (Allow and start).
-4. Press 開啟用量監看 (Watch usage), then 安裝常駐程式 (Install the companion). The companion keeps the tray icon after you close the window.
+2. Open the new artifact in the **Claude desktop app** and press **Install** on the page.
+3. In the board, press **Allow and start**.
+4. Press **Watch usage**, then **Install the companion**. The companion keeps the tray icon after you close the window.
 
 The icon may start out hidden behind `^` on the taskbar. Drag it out and it stays.
+
+The board is in Chinese when Claude is in Chinese, and in English otherwise. To choose yourself, open the settings (the sliders icon) and use the first row, **Language**. The tray icon follows.
 
 ### Let Claude report its work
 
@@ -116,13 +118,13 @@ The board asks for full access because it reads files and runs programs. This is
 
 ## Remove
 
-- **claudetop:** if you installed it from the board, press 移除 (Remove) in its settings. If you used the command, clone the repository and run `.\install.ps1 -Uninstall`.
-- **Desktop board:** first turn off 關閉視窗後留在系統匣 (Stay in the tray) in its settings, which also removes the companion. Then uninstall it under Installed apps in Windows, and delete the artifact in Claude.
+- **claudetop:** if you installed it from the board, press **Remove** in its settings. If you used the command, clone the repository and run `.\install.ps1 -Uninstall`.
+- **Desktop board:** first turn off **Stay in the tray after closing** in its settings, which also removes the companion. Then uninstall it under Installed apps in Windows, and delete the artifact in Claude.
 
 ## Limits
 
 - The usage query is internal to Claude Code, not a public API, and may stop working when Claude Code changes.
-- Claude Duet's own credit has no automatic source yet. It shows only when there is data.
+- Claude Duet's own credit has no automatic source yet. Once it has been written to the board (see [the data format](docs/report.en.md#other-data-you-can-write)), you can type in a new figure in the panel.
 - The tray companion is Windows only. `claudetop` also compiles with Mono, tried on Linux with sample data only.
 
 ## Development
@@ -144,7 +146,7 @@ Keep both programs to C# 5: the compiler that ships with Windows goes no further
 - `Version` in `tray.cs.txt` must equal `KEEP` in `index.html`
 - `Version` in `top.cs.txt` must equal `CLI` in `index.html`
 
-An English version of the desktop board would be a welcome contribution.
+Every sentence in the page and the two programs is written in both languages, side by side: `say("中文", "English")` in `index.html` and `Say("中文", "English")` in the C# files. Fixed text in the page has its English in `data-en`.
 
 ## License
 

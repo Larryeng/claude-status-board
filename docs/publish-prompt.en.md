@@ -6,16 +6,16 @@ Start a new chat with Claude and paste all of this:
 
 ```text
 Take the board/ folder of the public GitHub repository https://github.com/Larryeng/claude-status-board
-and make it a new artifact that only I can see, titled "Claude 狀態板".
+and make it a new artifact that only I can see, titled "Claude Status Board".
 
 1. Get the repository first (git clone). Read the files in board/ and check that nothing is wrong before you create anything.
-2. index.html is the home page. Include orbs.js, tray.cs.txt, top.cs.txt, round.ttf and ui.woff2 under the same names, unchanged.
+2. index.html is the home page. Include orbs.js, tray.cs.txt, top.cs.txt, round.ttf and ui.woff2 under the same names. Change nothing in any file except the <title> of index.html, which takes the title above.
 3. board/capabilities.json is the full set of capabilities this artifact has to declare.
    If my account has no "Claude Code Remote" connector, leave out the mcp part and keep the rest.
-4. When it is done, give me the link and remind me to open it in the Claude desktop app and press 安裝 (Install) on the page.
+4. When it is done, give me the link and remind me to open it in the Claude desktop app and press Install on the page.
 ```
 
-Keep the title as it is: the tray icon uses it to find the board's shortcut.
+Keep the title as it is: the tray icon uses it to find the board's shortcut. The board is in English unless your Claude is in Chinese, and you can switch in its settings.
 
 ## Update to a new version
 

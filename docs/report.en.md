@@ -12,7 +12,7 @@ Add this to the instructions for Claude in your Claude settings, with the link t
 When a job takes several steps, report progress to my status board <link to your artifact>:
 use the artifact database tool db_write, in the collection work, one document per job: work/<short-english-id>.
 Write at the start, when the step changes, when you need my answer, and at the end. Fields:
-title (what the job is, under 30 characters), step (what is happening now, under 40 characters),
+title (what the job is, under 30 characters), step (what is happening now, under 40 characters), both in English,
 source ("claude", "duet" or "code"), status ("running", "waiting", "done" or "failed"),
 done and total (step counts, optional), startedAt and updatedAt (ISO 8601 time in UTC).
 Never write passwords, keys or other people's personal details. If you do not have this tool, skip it without telling me.
@@ -29,6 +29,6 @@ Never write passwords, keys or other people's personal details. If you do not ha
 | Document | Contents |
 |---|---|
 | `account/plan` | `{ "renews": "YYYY-MM-DD", "cycle": "month" or "year", "plan": "Pro" }`: the renewal date. You can also type it in the panel |
-| `account/duet` | `{ "used", "total", "reset", "ends", "at" }`: Duet credit in US dollars, with times in milliseconds |
+| `account/duet` | `{ "used", "total", "reset", "ends", "at" }`: Duet credit in US dollars, with times in milliseconds. Once it is there, "enter it" in the panel updates the used figure |
 
 The full format is in the comment at the top of [`board/index.html`](../board/index.html).
