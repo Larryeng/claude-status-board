@@ -89,16 +89,35 @@ The board is a Claude artifact. Each person creates their own copy, so your data
 2. Open the new artifact in the **Claude desktop app** and press **Install** on the page.
 3. In the board, press **Allow and start**.
 4. Press **Watch usage**, then **Install the companion**. The companion keeps the tray icon after you close the window.
+5. **[Add the reporting rule](#add-the-reporting-rule-required).** Without it, work in your chats does not appear on the board.
 
 The icon may start out hidden behind `^` on the taskbar. Drag it out and it stays.
 
 The board is in Chinese when Claude is in Chinese, and in English otherwise. To choose yourself, open the settings (the sliders icon) and use the first row, **Language**. The tray icon follows.
 
-### Let Claude report its work
+### Add the reporting rule (required)
 
-Scheduled tasks and Claude Code sessions on this computer appear by themselves. **Work in ordinary chats appears only when Claude reports it.** [This page](docs/report.en.md) has the instruction to add to your Claude settings.
+Scheduled tasks and Claude Code sessions on this computer appear by themselves. **Work in ordinary chats appears only when Claude writes it to the board**, so Claude needs this rule first.
 
-Without a report, the board watches the five-hour figure. If it rises, the board says that Claude is working, a few minutes late and without details.
+1. Copy the text below and replace `<link to your artifact>` with the link to your own board.
+2. Open the settings in Claude, paste it into your instructions for Claude, and save.
+3. Start a **new chat** and ask for something that takes several steps. Its title and step appear on the board.
+
+```text
+When a job takes several steps, report progress to my status board <link to your artifact>:
+use the artifact database tool db_write, in the collection work, one document per job: work/<short-english-id>.
+Write at the start, when the step changes, when you need my answer, and at the end. Fields:
+title (what the job is, under 30 characters), step (what is happening now, under 40 characters), both in English,
+source ("claude", "duet" or "code"), status ("running", "waiting", "done" or "failed"),
+done and total (step counts, optional), startedAt and updatedAt (ISO 8601 time in UTC).
+Never write passwords, keys or other people's personal details. You may need to search for this tool before you can call it. If it is really missing, skip this without telling me.
+```
+
+- The rule applies to chats you start afterwards. For a chat that is already running, paste the same text into it.
+- Simple questions are not reported. That is normal.
+- The board shows only what is reported and never guesses from your usage. With nothing to show, it says "No work reported".
+
+[This page](docs/report.en.md) explains the fields and how to include Claude Duet.
 
 ## What it reads and writes
 

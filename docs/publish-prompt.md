@@ -13,6 +13,7 @@
 3. board/capabilities.json 就是這個 artifact 要宣告的 capabilities。
    如果我的帳號沒有「Claude Code Remote」這個連接器，就拿掉 mcp 那一段，其他照舊。
 4. 完成後給我連結，並提醒我到 Claude 桌面版打開它，按頁面上的「安裝」。
+5. 最後把 docs/report.md 裡的回報規則填上我的連結給我，提醒我貼到 Claude 的個人指示。
 ```
 
 標題請保持不變，系統匣圖示要靠它找到狀態板的捷徑。介面預設跟著 Claude 的語言，也可以在設定裡切換中文和英文。

@@ -13,6 +13,8 @@ and make it a new artifact that only I can see, titled "Claude Status Board".
 3. board/capabilities.json is the full set of capabilities this artifact has to declare.
    If my account has no "Claude Code Remote" connector, leave out the mcp part and keep the rest.
 4. When it is done, give me the link and remind me to open it in the Claude desktop app and press Install on the page.
+5. Last, give me the reporting rule from docs/report.en.md with my link filled in, and remind me to paste it
+   into my instructions for Claude.
 ```
 
 Keep the title as it is: the tray icon uses it to find the board's shortcut. The board is in English unless your Claude is in Chinese, and you can switch in its settings.
