@@ -354,14 +354,14 @@ const rhythm = t => {
 /* ---------- state ---------- */
 let autos = [], work = [], local = [], autoErr = null, syncedAt = 0, filter = "all", desk = null, inApp = false;
 /* pulse: the five-hour figure rose while nothing known was running, so some chat or cloud session is at work */
-let pulse = null, seenJob = 0;
+let pulse = null, seenJob = 0, primed = false, quick = 3;
 const jobs = () => {
   const now = Date.now(), out = [];
   for (const w of work) if (w.status === "running" || w.status === "waiting") out.push({ ...w, silent: now - w.updated > SILENT });
   for (const a of autos) if (a.live) out.push({ id: a.id, title: a.name, step: say("排程執行中", "Scheduled run"), source: a.source, status: "running", start: a.fired, auto: true });
   out.push(...local);
   if (out.some(j => !j.silent)) seenJob = now;
-  else if (pulse && now - pulse.at < 36e4) out.push({ id: "pulse", title: say("Claude 正在工作", "Claude is working"), step: say(`五小時用量從 ${pulse.from}% 升到 ${pulse.to}%，這項工作沒有回報內容`, `Five-hour usage rose from ${pulse.from}% to ${pulse.to}%. This work does not report what it is`), source: "claude", status: "running", start: pulse.start });
+  else if (pulse && now - pulse.at < pulse.hold && !work.some(w => w.updated > pulse.since) && !autos.some(a => a.ended > pulse.since)) out.push({ id: "pulse", title: say("Claude 正在工作", "Claude is working"), step: say(`五小時用量從 ${pulse.from}% 升到 ${pulse.to}%，這項工作沒有回報內容`, `Five-hour usage rose from ${pulse.from}% to ${pulse.to}%. This work does not report what it is`), source: "claude", status: "running", start: pulse.start });
   const rank = j => j.silent ? 3 : j.status === "waiting" ? 0 : j.auto ? 2 : 1;
   return out.sort((a, b) => rank(a) - rank(b) || b.start - a.start);
 };
@@ -385,7 +385,7 @@ function render() {
       const f = top.total ? top.done / top.total : 0;
       r = mark(88, top, f);
     } else {
-      box.append(el("p", "what", syncedAt || work.length ? say("現在沒有工作在跑", "Nothing is running") : autoErr ? say("讀不到排程", "Cannot read the schedule") : say("正在連線", "Connecting")));
+      box.append(el("p", "what", syncedAt || work.length ? say("沒有收到工作回報", "No work reported") : autoErr ? say("讀不到排程", "Cannot read the schedule") : say("正在連線", "Connecting")));
       const s = el("p", "step mut"); if (nx) { s.textContent = say(`下一個 ${when(nx.next)}：`, `Next, ${when(nx.next)}: `) + nx.name; const m = el("p", "meta mut"); m.append(live(el("span"), "until", nx.next)); box.append(s, m); } else { s.textContent = autoErr ? say("排程讀取失敗，原因在下方", "The reason is below") : syncedAt ? say("沒有排定的自動化流程", "No automations are scheduled") : say("讀取你的排程和工作", "Reading your schedule and work"); box.append(s); }
       r = mark(88, null, 0);
     }
@@ -568,8 +568,10 @@ async function usage() {
       if (!rows.length) useErr = "login";
       else {
         const old = limits; limits = { rows, at: Date.now() }; useErr = "";
-        const f0 = old.rows.find(x => x.k === "five"), f1 = rows.find(x => x.k === "five");
-        if (f0 && f1 && f1.pct > f0.pct && Math.abs(f1.reset - f0.reset) < 6e5 && limits.at - old.at < 12e5 && seenJob < old.at && !work.some(w => w.updated > old.at) && !autos.some(a => a.ended > old.at)) pulse = { at: limits.at, start: pulse && limits.at - pulse.at < 36e4 ? pulse.start : old.at, from: Math.round(f0.pct), to: Math.round(f1.pct) };
+        /* A window that has just opened has nothing recent to compare with, but the companion kept reading while it was closed. */
+        let base = old; if (!primed) { primed = true; try { const q = JSON.parse(await desk.fs.readFile("~/.claude-board/usage.json", "utf8")); if (Array.isArray(q.rows) && q.usageAt > base.at && q.usageAt < limits.at) base = { rows: q.rows, at: q.usageAt }; } catch {} }
+        const f0 = base.rows.find(x => x.k === "five"), f1 = rows.find(x => x.k === "five");
+        if (f0 && f1 && f1.pct > f0.pct && Math.abs(f1.reset - f0.reset) < 6e5 && limits.at - base.at < 12e5 && seenJob < base.at) { const more = pulse && limits.at - pulse.at < pulse.hold; pulse = { at: limits.at, since: base.at, start: more ? pulse.start : base.at, hold: more ? Math.max(36e4, Math.min(9e5, 1.5 * (limits.at - pulse.at))) : 36e4, from: Math.round(f0.pct), to: Math.round(f1.pct) }; }
         for (const [k, n] of [["five", say("五小時額度已用 ", "Five-hour limit used: ")], ["week", say("每週額度已用 ", "Weekly limit used: ")]]) for (const line of [95, 80]) { const a = old.rows.find(x => x.k === k)?.pct ?? 100, b = rows.find(x => x.k === k)?.pct ?? 0; if (a < line && b >= line) { note(n + Math.round(b) + "%"); break; } }
         if (JSON.stringify(old.rows) !== JSON.stringify(rows) || limits.at - old.at > 9e5) db?.doc("account/usage").set({ rows, at: limits.at }).catch(() => {});
       }
@@ -578,7 +580,7 @@ async function usage() {
   using = false; render();
   if (useErr === "paid" || useErr === "perm") return;
   const next = Math.min(...limits.rows.map(x => x.reset - Date.now()).filter(t => t > 0), 9e9) + 15e3;
-  later("usage", Math.min(next, useErr ? 9e5 : document.hidden ? 18e4 : 12e4), usage);
+  later("usage", Math.min(next, useErr ? 9e5 : document.hidden ? 18e4 : quick-- > 0 ? 6e4 : 12e4), usage);
 }
 const UERR = () => ({ login: say("Claude Code 還沒登入。打開終端機執行 claude，登入後按上方的更新。", "Claude Code is not signed in. Run claude in a terminal, sign in, then press refresh above."), nocli: say("找不到 Claude Code。先安裝並登入 Claude Code，再按上方的更新。", "Claude Code was not found. Install it and sign in, then press refresh above."), odd: say("這次沒讀到用量，15 分鐘後會自動再試。", "The usage could not be read this time. The board tries again in 15 minutes."), paid: say("這個版本的 /usage 會花額度，所以已經自動關掉監看。", "In this version /usage costs credit, so watching was turned off."), perm: say("沒有「完整存取」權限，讀不到用量。", "Without full access the usage cannot be read.") });
 function meters() {

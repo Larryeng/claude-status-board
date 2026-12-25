@@ -15,7 +15,7 @@
 title（做什麼，30 字內）、step（現在這一步，40 字內）、source（"claude"、"duet" 或 "code"）、
 status（"running"、"waiting"、"done" 或 "failed"）、done 和 total（做到第幾步，可省略）、
 startedAt 和 updatedAt（UTC 的 ISO 8601 時間）。
-不要寫入密碼、金鑰或別人的個人資料。如果沒有這個工具，就略過，不用提醒我。
+不要寫入密碼、金鑰或別人的個人資料。這個工具可能要先搜尋載入。真的沒有的話就略過，不用提醒我。
 ```
 
 ## 注意

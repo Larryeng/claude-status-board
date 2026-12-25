@@ -15,7 +15,7 @@ Write at the start, when the step changes, when you need my answer, and at the e
 title (what the job is, under 30 characters), step (what is happening now, under 40 characters), both in English,
 source ("claude", "duet" or "code"), status ("running", "waiting", "done" or "failed"),
 done and total (step counts, optional), startedAt and updatedAt (ISO 8601 time in UTC).
-Never write passwords, keys or other people's personal details. If you do not have this tool, skip it without telling me.
+Never write passwords, keys or other people's personal details. You may need to search for this tool before you can call it. If it is really missing, skip this without telling me.
 ```
 
 ## Good to know
