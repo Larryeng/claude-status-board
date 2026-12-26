@@ -21,7 +21,8 @@ Never write passwords, keys or other people's personal details. You may need to 
 ## Good to know
 
 - A chat needs the artifact tools to write here. Work from chats without them does not appear.
-- A job with no update for 30 minutes is marked as probably finished. You can remove it in the panel.
+- The board is not told when you delete a chat, so jobs without news disappear by themselves. After 30 minutes they move down; running jobs are gone after 2 hours, and jobs waiting for you after 12.
+- To clear one right away, press **Clear** next to it. Recently finished work can be cleared one by one or all at once, with a few seconds to put it back. If the chat is still alive, its next report shows the job again.
 - To see what Claude Duet does outside its schedule, give Duet the same instruction. Whether it can write depends on the tools it has at that moment.
 
 ## Other data you can write

@@ -116,6 +116,7 @@ Never write passwords, keys or other people's personal details. You may need to 
 - The rule applies to chats you start afterwards. For a chat that is already running, paste the same text into it.
 - Simple questions are not reported. That is normal.
 - The board shows only what is reported and never guesses from your usage. With nothing to show, it says "No work reported".
+- After you delete a chat, its last status stays for a while. Press **Clear** to remove it right away, or let it disappear by itself.
 
 [This page](docs/report.en.md) explains the fields and how to include Claude Duet.
 

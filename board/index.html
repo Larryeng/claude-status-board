@@ -68,7 +68,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border
 #now{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:4px 18px 18px 16px;min-height:116px}
 #now .what{font-size:22px;line-height:1.2;font-weight:800;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-wrap:balance}
 #now .step{font-size:14px;margin-top:6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-#now .meta{margin-top:4px}
+#now .meta{margin-top:4px}.wipe{min-height:32px;margin:-8px 0;padding:0 6px;font-size:13px;font-weight:600;color:inherit;border-radius:8px}#now .meta .wipe{text-decoration:underline;text-underline-offset:3px;padding:0 2px}#more .wipe{border:1px solid color-mix(in srgb,currentColor 35%,transparent);margin:0}.head .wipe{color:var(--link)}#done li{grid-template-columns:14px minmax(0,1fr) auto 30px}#done .empty{display:block}#done .wipe{grid-column:4;grid-row:1/3;align-self:center;font-size:18px;color:var(--mut);margin:0;padding:0}#done .wipe:hover{color:var(--ink)}#undo{position:fixed;left:12px;right:12px;bottom:12px;z-index:6;display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 8px 8px 14px;border-radius:12px;background:var(--ink);color:var(--bg);font-size:14px;animation:rise .2s ease-out}#undo[hidden],[data-mode=mini]~#undo,body[data-mode=mini] #undo{display:none}#undo span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#undo button{min-height:36px;padding:0 12px;font-weight:700;color:inherit}
 #now>div{animation:rise .22s ease-out}
 .ring{position:relative;display:grid;place-items:center;flex:none}
 .ring svg{display:block;fill:none;stroke:currentColor;stroke-linecap:round}
@@ -83,7 +83,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border
 [data-fx=on][data-state=run] .beam,[data-fx=on][data-state=wait] .beam{opacity:1}
 #more{padding:0 8px 10px}#more:empty{display:none}
 .busy svg{animation:spin .8s linear infinite}
-#more li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:8px;border-top:1px solid color-mix(in srgb,currentColor 22%,transparent);animation:rise .22s ease-out}
+#more li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:8px;border-top:1px solid color-mix(in srgb,currentColor 22%,transparent);animation:rise .22s ease-out}
 </style>
 <main id="full"><div class="beam"><i></i></div>
   <header class="top">
@@ -157,7 +157,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border
     <section class="sec" id="autos"><div class="head"><h2 data-en="Automations">自動化流程</h2><span class="mut" id="n-auto"></span></div>
       <div class="tabs" id="tabs"><button data-f="all" aria-pressed="true" data-en="All">全部</button><button data-f="duet" aria-pressed="false">Duet</button><button data-f="claude" aria-pressed="false">Claude</button></div>
       <ul class="rows" id="list"><li class="empty" data-en="Loading">讀取中</li></ul></section>
-    <section class="sec" id="past"><div class="head"><h2 data-en="Recently finished">最近完成</h2></div><ul class="rows" id="done"><li class="empty" data-en="Loading">讀取中</li></ul></section>
+    <section class="sec" id="past"><div class="head"><h2 data-en="Recently finished">最近完成</h2><button id="wipe-all" class="wipe" data-en="Clear all" hidden>全部清掉</button></div><ul class="rows" id="done"><li class="empty" data-en="Loading">讀取中</li></ul></section>
     <footer class="foot"><span id="sync" data-en="Not updated yet">尚未更新</span><a href="https://claude.ai/duet" target="_blank" rel="noopener" data-en="Open Duet">開 Duet</a><a href="https://claude.ai" target="_blank" rel="noopener" data-en="Open Claude">開 Claude</a></footer>
   </div>
 </main>
@@ -198,6 +198,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border
 #set .line{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
 #set .line button{min-height:44px;padding:0 14px;background:var(--quiet)}
 </style>
+<div id="undo" role="status" hidden><span></span><button data-en="Put back">放回</button></div>
 <section id="set" hidden aria-label="設定" data-en-label="Settings">
   <h2 data-en="Settings">設定</h2>
   <div class="cli"><span>語言 Language</span><div class="tabs" id="s-lang"><button data-l="zh" lang="zh-Hant">中文</button><button data-l="en" lang="en">English</button></div></div>
@@ -244,7 +245,7 @@ const span = s => { s = Math.max(0, Math.round(s / 1000)); if (s < 60) return s 
 const inTime = s => say(span(s) + "後", "in " + span(s));
 const clock = s => { s = Math.max(0, Math.floor(s / 1000)); const h = Math.floor(s / 3600); return (h ? h + ":" : "") + (h ? p2(Math.floor(s / 60) % 60) : Math.floor(s / 60)) + ":" + p2(s % 60); };
 const SRC = { duet: "Duet", claude: "Claude", code: "Claude Code" };
-const SILENT = 30 * 6e4;
+const SILENT = 30 * 6e4, GONE = { running: 72e5, waiting: 432e5 };   // no news: moved down after 30 min; no longer shown after 2 h, or 12 h when it waits for an answer
 
 /* A ring is the board's one mark: arc turns while working, closed and still when idle. */
 const ring = (size, go, frac, label) => {
@@ -353,9 +354,21 @@ const rhythm = t => {
 
 /* ---------- state ---------- */
 let autos = [], work = [], local = [], autoErr = null, syncedAt = 0, filter = "all", desk = null, inApp = false;
+/* Nobody tells the board that a chat was deleted, so its last report would stay for good. Old ones drop out by themselves, and any can be cleared by hand.
+   Clearing hides one report, by its time: if the chat is alive after all, its next report shows again. Kept in account/cleared, so every window agrees. */
+let cleared = { ids: {}, before: 0 }, undoId = 0;
+const kept = (id, t, past) => cleared.ids[id] !== t && !(past && t <= cleared.before);
+const open = (w, now) => (w.status === "running" || w.status === "waiting") && now - w.updated < GONE[w.status] && kept(w.id, w.updated);
+const over = w => (w.status === "done" || w.status === "failed") && kept(w.id, w.updated, true);
+function clear(next, what) {
+  const was = cleared, live = new Set([...work, ...autos].map(x => x.id)); cleared = { before: next.before || was.before, ids: Object.fromEntries(Object.entries({ ...was.ids, ...next.ids }).filter(([k]) => live.has(k)).slice(-80)) };
+  const put = v => { db?.doc("account/cleared").set(v).catch(() => {}); render(); }, u = $("undo"); put(cleared);
+  u.firstChild.textContent = what; u.lastChild.onclick = () => { u.hidden = true; put(cleared = was); }; u.hidden = false; clearTimeout(undoId); undoId = setTimeout(() => { u.hidden = true; }, 7e3);
+}
+const wipe = (id, t, title) => { const b = el("button", "wipe", say("清掉", "Clear")); b.setAttribute("aria-label", say("清掉：", "Clear: ") + title); b.onclick = () => clear({ ids: { [id]: t } }, say("已清掉：", "Cleared: ") + title); return b; };
 const jobs = () => {
   const now = Date.now(), out = [];
-  for (const w of work) if (w.status === "running" || w.status === "waiting") out.push({ ...w, silent: now - w.updated > SILENT });
+  for (const w of work) if (open(w, now)) out.push({ ...w, own: true, silent: now - w.updated > SILENT });
   for (const a of autos) if (a.live) out.push({ id: a.id, title: a.name, step: say("排程執行中", "Scheduled run"), source: a.source, status: "running", start: a.fired, auto: true });
   out.push(...local);
   const rank = j => j.silent ? 3 : j.status === "waiting" ? 0 : j.auto ? 2 : 1;
@@ -372,12 +385,12 @@ function render() {
   const js = jobs(), act = js.filter(j => !j.silent), nx = upcoming();
   const state = act.some(j => j.status === "waiting") ? "wait" : act.length ? "run" : "idle";
   document.body.dataset.state = state; document.body.dataset.fx = fx ? "on" : "off"; drawn.ready = true;
-  once("now", [js.map(j => [j.id, j.title, j.step, j.status, j.done, j.total, j.silent]), nx && [nx.id, nx.next], !!syncedAt, autoErr, fx], () => {
+  once("now", [js.map(j => [j.id, j.title, j.step, j.status, j.done, j.total, j.silent && Math.floor((Date.now() - j.updated) / 6e5)]), nx && [nx.id, nx.next], !!syncedAt, autoErr, fx], () => {
     const top = js.find(j => !j.silent), box = el("div"), rest = js.filter(j => j !== top);
     let r;
     if (top) {
       box.append(el("p", "what", top.title), el("p", "step", (top.status === "waiting" ? say("在等你：", "Waiting for you: ") : "") + (top.step || say("進行中", "In progress"))));
-      const m = el("p", "meta mut", SRC[top.source] + (top.total ? say(` · 第 ${top.done}/${top.total} 步`, ` · step ${top.done} of ${top.total}`) : "") + " · "); m.append(live(el("span"), "since", top.start)); link(m, top.url); box.append(m);
+      const m = el("p", "meta mut", SRC[top.source] + (top.total ? say(` · 第 ${top.done}/${top.total} 步`, ` · step ${top.done} of ${top.total}`) : "") + " · "); m.append(live(el("span"), "since", top.start)); link(m, top.url); if (top.own) m.append(" · ", wipe(top.id, top.updated, top.title)); box.append(m);
       const f = top.total ? top.done / top.total : 0;
       r = mark(88, top, f);
     } else {
@@ -386,7 +399,7 @@ function render() {
       r = mark(88, null, 0);
     }
     $("now").replaceChildren(box, r);
-    $("more").replaceChildren(...rest.map(j => { const li = el("li"), a = el("div"); a.append(el("p", "cut", j.title), el("p", "cut mut", j.silent ? `${SRC[j.source]} · ${say("超過 30 分鐘沒有回報，可能已結束", "Silent for 30 minutes, probably finished")}` : `${SRC[j.source]} · ${j.step || say("進行中", "In progress")}`)); li.append(a); if (j.silent) { const b = el("button", "mut", say("移除", "Remove")); b.style.minHeight = "36px"; b.onclick = () => db?.doc("work/" + j.id).delete().catch(() => {}); li.append(b); } else li.append(live(el("span"), "since", j.start)); return li; }));
+    $("more").replaceChildren(...rest.map(j => { const li = el("li"), a = el("div"), still = span(Date.now() - j.updated); a.append(el("p", "cut", j.title), el("p", "cut mut", `${SRC[j.source]} · ${!j.silent ? (j.status === "waiting" ? say("在等你：", "Waiting for you: ") : "") + (j.step || say("進行中", "In progress")) : j.status === "waiting" ? say(`在等你，${still}沒有回報`, `Waiting for you, no news for ${still}`) : say(`${still}沒有回報，可能已結束`, `No news for ${still}, probably finished`)}`)); li.append(a); if (!j.silent) li.append(live(el("span"), "since", j.start)); if (j.own) li.append(wipe(j.id, j.updated, j.title)); return li; }));
     /* mini bar */
     $("bandp").style.transform = `scaleX(${top?.total ? top.done / top.total : 0})`;
     $("m-a").textContent = top ? (act.length > 1 ? `(${act.length}) ` : "") + top.title : say("閒置中", "Idle");
@@ -398,7 +411,7 @@ function render() {
   once("plan", [plan2, new Date().toDateString()], planRow);
   once("strip", [autos.map(a => [a.id, a.on, a.cron, a.next]), Math.floor(Date.now() / 3e5)], strip);
   once("list", [autos, filter, autoErr, dayGap(syncedAt)], list);
-  once("done", [autos.map(a => [a.id, a.ended, a.ok]), work, !!syncedAt, !!autoErr, new Date().toDateString()], past);
+  once("done", [autos.map(a => [a.id, a.ended, a.ok]), work, cleared, !!syncedAt, !!autoErr, new Date().toDateString()], past);
   document.getElementById("b-sync").classList.toggle("busy", pulling);
   $("sync").textContent = syncedAt ? say(`${hm(syncedAt)} 更新`, `Updated ${hm(syncedAt)}`) : autoErr ? say("更新失敗", "Update failed") : say("更新中", "Updating");
   tray(state, act, nx, sum, limits.at ? (u5?.pct || 0) / 100 : null); mirror(); tick(); motion(); if (syncedAt || limits.at) later("snap", 2000, snapshot);
@@ -427,9 +440,10 @@ function list() {
 }
 let seen = null;
 function past() {
-  const a = [...autos.filter(a => a.ended).map(a => ({ k: a.id + a.ended, title: a.name, src: a.source, end: a.ended, took: a.ended - a.fired, ok: a.ok !== false })),
-    ...work.filter(w => w.status === "done" || w.status === "failed").map(w => ({ k: w.id + w.updated, title: w.title, src: w.source, end: w.updated, took: w.updated - w.start, ok: w.status === "done" }))].sort((x, y) => y.end - x.end).slice(0, 8);
-  $("done").replaceChildren(...(a.length ? a.map(x => { const li = el("li", (x.ok ? "ok" : "bad") + (seen && !seen.has(x.k) ? " new" : "")); li.append(el("span", "dot"), el("span", "cut", x.title), el("span", "when", when(x.end)), el("span", "sub mut", SRC[x.src]), el("span", "sub r mut", (x.ok ? say("完成，花了 ", "Done in ") : say("失敗，花了 ", "Failed after ")) + span(x.took))); return li; }) : [el("li", "empty", syncedAt || autoErr ? say("還沒有紀錄", "Nothing yet") : say("讀取中", "Loading"))]));
+  const a = [...autos.filter(a => a.ended && kept(a.id, a.ended, true)).map(a => ({ k: a.id + a.ended, id: a.id, title: a.name, src: a.source, end: a.ended, took: a.ended - a.fired, ok: a.ok !== false })),
+    ...work.filter(over).map(w => ({ k: w.id + w.updated, id: w.id, title: w.title, src: w.source, end: w.updated, took: w.updated - w.start, ok: w.status === "done" }))].sort((x, y) => y.end - x.end).slice(0, 8);
+  $("done").replaceChildren(...(a.length ? a.map(x => { const li = el("li", (x.ok ? "ok" : "bad") + (seen && !seen.has(x.k) ? " new" : "")); li.append(el("span", "dot"), el("span", "cut", x.title), el("span", "when", when(x.end)), el("span", "sub mut", SRC[x.src]), el("span", "sub r mut", (x.ok ? say("完成，花了 ", "Done in ") : say("失敗，花了 ", "Failed after ")) + span(x.took))); const b = wipe(x.id, x.end, x.title); b.textContent = "×"; li.append(b); return li; }) : [el("li", "empty", syncedAt || autoErr ? say("還沒有紀錄", "Nothing yet") : say("讀取中", "Loading"))]));
+  $("wipe-all").hidden = a.length < 2; $("wipe-all").onclick = () => clear({ before: Math.max(Date.now(), ...a.map(x => x.end)) }, say("已全部清掉", "All cleared"));
   if (syncedAt) seen = new Set(a.map(x => x.k));
 }
 /* one clock for every running label: each second only while something runs on screen, otherwise every 30 s, none when hidden */
@@ -479,6 +493,7 @@ claude.use("db").catch(() => null).then(d => {
   d.doc("account/usage").onSnapshot(s => { const v = s.exists && s.data(); if (v && Number(v.at) > limits.at && Array.isArray(v.rows)) { limits = { at: Number(v.at), rows: v.rows.slice(0, 8).map(x => ({ k: str(x?.k, 40), pct: Math.max(0, Math.min(100, Number(x?.pct) || 0)), reset: Number(x?.reset) || 0 })) }; render(); } }, () => {});
   d.doc("account/duet").onSnapshot(s => { if (s.exists) { const v = s.data(); duet = { used: Math.max(0, Number(v.used) || 0), total: Number(v.total) || 0, reset: Number(v.reset) || 0, ends: Number(v.ends) || 9e15, at: Number(v.at) || 0, auto: !!v.auto }; if (duet.reset > 1e12) render(); else duet = null; } }, () => {});
   d.doc("account/promo").onSnapshot(s => { if (s.exists) { const v = s.data(); promo = { label: str(v.label, 20), until: Number(v.until) || 0 }; render(); } }, () => {});
+  d.doc("account/cleared").onSnapshot(s => { const v = s.exists && s.data(); if (v) { cleared = { ids: v.ids && typeof v.ids === "object" ? v.ids : {}, before: Number(v.before) || 0 }; render(); } }, () => {});
   let first = true;
   d.collection("work").orderBy("updatedAt", "desc").limit(30).onSnapshot(s => {
     const was = new Map(work.map(w => [w.id, w.status]));
@@ -621,8 +636,8 @@ function mirror() {
   if (!fullOk || !homeDir || !tie && !store.get("cli", false)) return;
   const now = Date.now(), key = syncedAt + "/" + Math.floor(now / 3e5), next = coming.key === key ? coming.list : autos.filter(a => a.on).flatMap(a => (a.cron ? fires(a.cron, now, 7) : a.next > now ? [a.next] : []).map(t => ({ t, name: a.name }))).sort((a, b) => a.t - b.t).slice(0, 200), du = duetNow(); coming = { key, list: next };
   const body = JSON.stringify({ lang: EN ? "en" : "zh", usageAt: limits.at, rows: limits.rows, next, renew: renewal(), duet: du ? { used: du.used, total: du.total, reset: du.reset, at: du.at } : null,
-    jobs: [...work.filter(w => (w.status === "running" || w.status === "waiting") && now - w.updated < SILENT).map(w => ({ id: w.id, title: w.title, step: w.step, source: w.source, status: w.status, start: w.start, done: w.done, total: w.total })), ...autos.filter(a => a.live).map(a => ({ id: a.id, title: a.name, step: say("排程執行中", "Scheduled run"), source: a.source, status: "running", start: a.fired, auto: true }))],
-    past: [...autos.filter(a => a.ended).map(a => ({ title: a.name, source: a.source, end: a.ended, took: a.ended - a.fired, ok: a.ok !== false })), ...work.filter(w => w.status === "done" || w.status === "failed").map(w => ({ title: w.title, source: w.source, end: w.updated, took: w.updated - w.start, ok: w.status === "done" }))].sort((a, b) => b.end - a.end).slice(0, 10) });
+    jobs: [...work.filter(w => open(w, now) && now - w.updated < SILENT).map(w => ({ id: w.id, title: w.title, step: w.step, source: w.source, status: w.status, start: w.start, done: w.done, total: w.total })), ...autos.filter(a => a.live).map(a => ({ id: a.id, title: a.name, step: say("排程執行中", "Scheduled run"), source: a.source, status: "running", start: a.fired, auto: true }))],
+    past: [...autos.filter(a => a.ended && kept(a.id, a.ended, true)).map(a => ({ title: a.name, source: a.source, end: a.ended, took: a.ended - a.fired, ok: a.ok !== false })), ...work.filter(over).map(w => ({ title: w.title, source: w.source, end: w.updated, took: w.updated - w.start, ok: w.status === "done" }))].sort((a, b) => b.end - a.end).slice(0, 10) });
   if (body === mirrored) return; mirrored = body;
   later("mirror", 1200, async () => { const f = keepDir() + "\\state"; try { await desk.fs.writeFile(f + ".tmp", body, "utf8"); await desk.fs.rename(f + ".tmp", f + ".json"); } catch { mirrored = ""; } });
 }
@@ -846,11 +861,11 @@ claude.use("desktop").catch(() => null).then(d => { desk = d; return d?.fs ? asA
 
 /* ---------- opening: what was known last time is shown at once, then replaced as fresh data arrives ---------- */
 let snapped = "";
-function snapshot() { const o = { autos, syncedAt, limits, split, work: work.slice(0, 12), duet, promo, plan2 }, t = JSON.stringify(o); if (t !== snapped) { snapped = t; store.set("snap", { ...o, at: Date.now() }); } }
+function snapshot() { const o = { autos, syncedAt, limits, split, work: work.slice(0, 12), duet, promo, plan2, cleared }, t = JSON.stringify(o); if (t !== snapped) { snapped = t; store.set("snap", { ...o, at: Date.now() }); } }
 {
   const o = store.get("snap", null), n = Date.now();
   if (o && n - o.at < 1728e5) {
-    autos = (o.autos || []).map(a => ({ ...a, live: false })); syncedAt = o.syncedAt || 0; limits = o.limits?.rows ? o.limits : limits; split = o.split || []; duet = o.duet || null; promo = o.promo || null; plan2 = o.plan2 || null;
+    autos = (o.autos || []).map(a => ({ ...a, live: false })); syncedAt = o.syncedAt || 0; limits = o.limits?.rows ? o.limits : limits; split = o.split || []; duet = o.duet || null; promo = o.promo || null; plan2 = o.plan2 || null; if (o.cleared?.ids) cleared = o.cleared;
     work = (o.work || []).filter(w => w.status === "done" || w.status === "failed" || n - w.updated < 6e5);
   }
 }
