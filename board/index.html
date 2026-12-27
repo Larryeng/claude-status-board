@@ -194,7 +194,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border
 [data-state=run] #g-l{background:var(--o);color:var(--on);--sea:color-mix(in srgb,#5a2716 34%,var(--o))}[data-state=wait] #g-l{background:var(--on);color:#f7b79f;--sea:color-mix(in srgb,#7fa6de 34%,var(--on))}
 #g-l .mut{font-size:1em}[data-state=run] #g-l .mut{color:#3a2118}[data-state=wait] #g-l .mut{color:#dcae9d}
 #g-t{display:flex;align-items:baseline;gap:.6em;font-weight:800;line-height:1;transition:font-size .35s}#g-t b{font-size:2.6em}#g-t span{font-size:1.05em;font-weight:600}
-[data-state=idle] #g-t{flex-direction:column;gap:.5em}[data-state=idle] #g-t b{font-size:8.6em;letter-spacing:-.02em}[data-state=idle] #g-t span{font-size:1.5em}
+#g-t b,#g-u b{margin-left:calc(var(--at) - var(--blank,var(--at)))}#g-t b{--at:.06em}#g-u b{--at:.02em}[data-state=idle] #g-t b{--at:.013em}
+[data-state=idle] #g-t{flex-direction:column;align-items:flex-start;gap:.5em}[data-state=idle] #g-t b{font-size:8.6em;letter-spacing:-.02em}[data-state=idle] #g-t span{font-size:1.5em}
 #g-what{font-size:3.3em;font-weight:800;line-height:1.14;margin-top:.62em;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-wrap:balance}
 [data-state=idle] #g-what{font-size:1.9em;margin-top:.9em}
 #g-step{font-size:1.5em;line-height:1.35;margin-top:.5em;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}[data-state=idle] #g-step{font-size:1.2em;margin-top:.35em}
@@ -460,7 +461,10 @@ function render() {
   tray(state, act, nx, sum, limits.at ? (u5?.pct || 0) / 100 : null); mirror(); tick(); motion(); if (syncedAt || limits.at) later("snap", 2000, snapshot);
 }
 /* the big view: work and the pet on the left; usage, what comes next and what finished on the right */
-function hands() { const d = new Date(); $("g-t").firstChild.textContent = hm(d); $("g-t").lastChild.textContent = EN ? d.toLocaleDateString("en", { weekday: "long", month: "long", day: "numeric" }) : `${d.getMonth() + 1} 月 ${d.getDate()} 日，星期${WD[d.getDay()]}`; }
+/* large figures: the typeface leaves a blank on the left of each digit, widest at 1; taking it off lines them up with the words next to them */
+const BLANK = [.034, .1, .047, .038, .027, .055, .042, .035, .029, .032];
+const flush = (b, t) => { b.textContent = t; const x = BLANK[t[0]]; if (x) b.style.setProperty("--blank", x + "em"); else b.style.removeProperty("--blank"); return b; };
+function hands() { const d = new Date(); flush($("g-t").firstChild, hm(d)); $("g-t").lastChild.textContent = EN ? d.toLocaleDateString("en", { weekday: "long", month: "long", day: "numeric" }) : `${d.getMonth() + 1} 月 ${d.getDate()} 日，星期${WD[d.getDay()]}`; }
 function stage(js, act, nx) {
   const top = act[0], rest = act.slice(1), high = innerHeight / parseFloat(getComputedStyle($("big")).fontSize), fit = innerWidth <= 760 ? 3 : Math.max(2, Math.min(7, Math.floor((high - 25) / 5.2)));
   hands();
@@ -473,7 +477,7 @@ function stage(js, act, nx) {
     $("g-p").style.transform = `scaleX(${top?.total ? top.done / top.total : 0})`;
   });
   once("g-use", [limits, duet, Math.floor(Date.now() / 6e4), EN], () => {
-    const cell = (name, x, none) => { const d = el("div", (x?.pct || 0) >= 85 ? "hot" : ""), u = el("u"), f = el("s"), v = Math.round(x?.pct || 0); f.style.transform = `translateX(${v - 100}%)`; u.append(f); const m = el("span", "mut"); if (x?.reset) m.append(say("", "Resets "), live(el("span"), "until", x.reset), say("重置", "")); else m.textContent = none; d.append(el("span", "mut", name), el("b", "", limits.at ? v + "%" : "—"), u, m); return d; };
+    const cell = (name, x, none) => { const d = el("div", (x?.pct || 0) >= 85 ? "hot" : ""), u = el("u"), f = el("s"), v = Math.round(x?.pct || 0); f.style.transform = `translateX(${v - 100}%)`; u.append(f); const m = el("span", "mut"); if (x?.reset) m.append(say("", "Resets "), live(el("span"), "until", x.reset), say("重置", "")); else m.textContent = none; d.append(el("span", "mut", name), flush(el("b"), limits.at ? v + "%" : "—"), u, m); return d; };
     const out = [cell(say("五小時已用", "5-hour used"), now5("five") || { pct: 0 }, limits.at ? say("還沒開始計時", "Not started yet") : say("還沒讀到", "Not read yet")), cell(say("每週已用", "Weekly used"), now5("week"), say("沒有資料", "No data"))], du = duetNow();
     if (du) { const d = el("div", "wide"), p = el("p"), u = el("u"), f = el("s"); f.style.transform = `translateX(${Math.min(100, du.used / du.total * 100) - 100}%)`; u.append(f); p.append(el("span", "mut", say("Duet 額度", "Duet credit")), el("span", "", `US$${du.used.toFixed(2)} / ${du.total}`)); d.append(p, u); out.push(d); }
     $("g-u").replaceChildren(...out);
