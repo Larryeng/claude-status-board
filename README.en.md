@@ -166,7 +166,7 @@ The board asks for full access because it reads files and runs programs. This is
 ## Limits
 
 - The usage query is internal to Claude Code, not a public API, and may stop working when Claude Code changes.
-- Claude Duet's own credit has no automatic source yet. Once it has been written to the board (see [the data format](docs/report.en.md#other-data-you-can-write)), you can type in a new figure in the panel.
+- The board cannot read Claude Duet's own credit. You can [have Duet report it](docs/report.en.md#have-duet-report-its-own-credit), provided Duet can see it. Once a figure has been written to the board, you can also type in a new one in the panel.
 - The tray companion is Windows only. `claudetop` also compiles with Mono, tried on Linux with sample data only.
 
 ## Development

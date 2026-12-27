@@ -65,11 +65,35 @@ None of your finished jobs may still say "running" or "waiting". Set completed o
 Never write passwords, keys or other people's personal details. If these tools are really missing, skip this without telling me.
 ```
 
+### Have Duet report its own credit
+
+The board cannot read Duet's credit by itself. If Duet can see it, Duet can write it to the board regularly. The official help pages do not say whether Duet sees this figure, so the text below has it try once, and stop instead of guessing when it cannot:
+
+```text
+Please keep this as a standing rule, and try it once now.
+My status board: <link to your artifact>
+
+REPORT YOUR CREDIT
+1. First check whether you can see how many US dollars of your credit are used this week: the Claude Duet figure under Settings > Usage on claude.ai.
+2. If you can: read the version of account/duet, then use db_write with merge and ifVersion to write these three fields:
+   used: US dollars used this week, a number only, such as 132.4
+   at: when you saw the figure, ISO 8601 time in UTC. Look up the current time first.
+   by: always "duet"
+   Change total (a number) and reset (ISO 8601 time in UTC) only when they differ from the document. If the document does not exist yet, create it with set and include all five fields.
+3. If you cannot: write nothing, and do not estimate from your work or from tokens. Tell me you cannot see it and stop here, without creating a routine. Do not sign in anywhere or change settings to get this figure.
+4. After the first successful write, create a routine for 09:00 and 21:00 every day that updates it the same way. If one run cannot read the figure, keep the old one, and tell me after three in a row. Stop the routine when the credit offer has ended.
+5. When I tell you the figure myself ("Duet is at 132"), write it as in step 2.
+
+Other rules say to leave the collection account alone. account/duet is the only exception.
+```
+
+After the weekly reset the old figure is no longer shown until a new one arrives. If Duet cannot see it, you can still press "enter it" in the panel.
+
 ## Other data you can write
 
 | Document | Contents |
 |---|---|
 | `account/plan` | `{ "renews": "YYYY-MM-DD", "cycle": "month" or "year", "plan": "Pro" }`: the renewal date. You can also type it in the panel |
-| `account/duet` | `{ "used", "total", "reset", "ends", "at" }`: Duet credit in US dollars, with times in milliseconds. Once it is there, "enter it" in the panel updates the used figure |
+| `account/duet` | `{ "used", "total", "reset", "ends", "at", "by" }`: Duet credit in US dollars. Times can be milliseconds or ISO 8601, and `"by": "duet"` marks a figure Duet reported. Once it is there, "enter it" in the panel updates the used figure |
 
 The full format is in the comment at the top of [`board/index.html`](../board/index.html).

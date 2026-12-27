@@ -171,7 +171,7 @@ startedAt 和 updatedAt（UTC 的 ISO 8601 時間）。
 ## 已知限制
 
 - 用量來自 Claude Code 的內部查詢，不是公開的 API。Claude Code 改版後可能會讀不到。
-- Claude Duet 的額度目前沒有自動來源。寫進狀態板一次之後（[格式在這裡](docs/report.md)），可以在面板直接輸入新的數字。
+- 狀態板自己讀不到 Claude Duet 的額度。可以[請 Duet 定期回報](docs/report.md#請-duet-定期回報自己的額度)，前提是它看得到。寫進來一次之後，也可以在面板直接輸入新的數字。
 - 你臨時交代給 Duet 的工作，要 Duet 自己回報才看得到。
 
 ## 開發
