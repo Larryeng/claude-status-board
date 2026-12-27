@@ -23,7 +23,47 @@ Never write passwords, keys or other people's personal details. You may need to 
 - A chat needs the artifact tools to write here. Work from chats without them does not appear.
 - The board is not told when you delete a chat, so jobs without news disappear by themselves. After 30 minutes they move down; running jobs are gone after 2 hours, and jobs waiting for you after 12.
 - To clear one right away, press **Clear** next to it. Recently finished work can be cleared one by one or all at once, with a few seconds to put it back. If the chat is still alive, its next report shows the job again.
-- To see what Claude Duet does outside its schedule, give Duet the same instruction. Whether it can write depends on the tools it has at that moment.
+- To see what Claude Duet does outside its schedule, give Duet the rule below. Whether it can write depends on the tools it has at that moment.
+
+## A rule for Claude Duet
+
+Duet often gets your answer much later, so its jobs tend to stay on "Waiting for you". This rule adds three things: what counts as waiting, updating the status first when you answer, and how to clear a job. Put in the link to your own artifact, paste it to Duet, and have it kept as a standing rule:
+
+```text
+Please keep this as a standing rule.
+My status board: <link to your artifact>
+When you do a job for me that takes several steps, report progress to the collection work with the artifact database tools (db_list, db_get, db_write; you may need to search for them first). One document per job, work/<short-english-id>, the same one from start to finish.
+
+FIELDS
+title: what the job is, under 30 characters
+step: what is happening now, under 40 characters
+source: always "duet"
+status: "running", "waiting", "done" or "failed"
+done, total: step counts, optional
+startedAt, updatedAt: ISO 8601 time in UTC. Look up the current time first; never guess it.
+
+WRITING
+Use set for a new job. For a document that exists, read its version, then use merge with ifVersion; without it the write is refused. If a write is refused, read the version again and retry once.
+
+WHEN TO WRITE "waiting"
+Only when you cannot go on until I answer or do something. Say in step exactly what you need. Write "done" in these two cases:
+- Your part is delivered and the rest is mine to use, paste or hand in.
+- You are waiting for a date, a site to open, or someone else's reply. Say in step when you will pick it up, and set it back to "running" then.
+
+WHEN I ANSWER, UPDATE THE STATUS BEFORE ANYTHING ELSE
+If I say it is done, or give you what you asked for:
+- More to do: set "running" and write the new step.
+- Nothing left: set "done".
+I may mean a job that another chat wrote. Use db_list to find the one whose title matches and update that. If you cannot tell which one, ask me.
+
+CLEARING
+If I say clear it, drop it or never mind, read the version and delete that document. Delete only the one I mean. Leave the collection account alone.
+
+BEFORE EVERY REPLY TO ME
+None of your finished jobs may still say "running" or "waiting". Set completed ones to "done", and ones that did not work out to "failed" with the reason in step.
+
+Never write passwords, keys or other people's personal details. If these tools are really missing, skip this without telling me.
+```
 
 ## Other data you can write
 
