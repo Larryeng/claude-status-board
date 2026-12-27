@@ -15,9 +15,13 @@ A small window for the corner of your Windows desktop that shows what Claude is 
 - **Schedule:** what runs in the next 24 hours, and whether the last run worked.
 - **Stays in the tray:** close the window and an icon next to the clock still shows your usage.
 - **Small bar:** shrinks to a strip at the lower right or the top of the screen, with an owl that acts out what is going on.
+- **Big view:** fills a second monitor with the current task, usage, schedule and a large owl.
+- **Several windows at once:** keep the big view on one screen, and the small bar, work, usage, schedule or just the owl wherever you like.
 - **Terminal:** type `claudetop` to watch full screen.
 
 ![The small bar in five states: idle, writing, researching, waiting for you, done](images/bar.en.png)
+
+![Several small windows on the main screen and the big view on the second one](images/windows.en.png)
 
 ## Which one to install
 
@@ -120,6 +124,24 @@ Never write passwords, keys or other people's personal details. You may need to 
 
 [This page](docs/report.en.md) explains the fields and how to include Claude Duet.
 
+## Use several windows
+
+Press the screen icon at the top of the panel for the **big view**. With two monitors it fills the second one. Move the pointer to see its buttons:
+
+| Button | What it does |
+|---|---|
+| Four corners | Switch between filling the screen and a window you can resize |
+| Two arrows | Move to the other monitor |
+| Small bar | Open the small bar as well |
+| Small panel | Go back to the panel |
+
+For the rest, open the settings and look for **More windows at once**: Small bar, Work, Usage, Next and Owl. Open as many as you like.
+
+- Drag a window to any monitor. It stays there, also after a restart. If you unplug that monitor, the window waits on another one and goes back later.
+- Right-click for size, always on top, or close. Double-click opens the board.
+- These windows belong to the companion, so they need it installed, and they stay when you close the board.
+- With nothing to do for a minute the owl rests, and the windows use almost no processor time.
+
 ## What it reads and writes
 
 The board asks for full access because it reads files and runs programs. This is all it uses:
@@ -155,6 +177,7 @@ board/
   orbs.js             the dotted-orb animation
   tray.cs.txt         the tray companion (C# 5, WinForms)
   top.cs.txt          claudetop (C# 5)
+  pet-*.png           the owl's movements for the small windows
   ui.woff2            the panel's typeface (common characters)
   round.ttf           the typeface of the tray popup
   capabilities.json   what the artifact has to declare

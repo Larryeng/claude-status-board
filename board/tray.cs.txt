@@ -6,7 +6,7 @@
 //   ClaudeBoardTray.new.exe            a fresh build: ends the old resident, takes its file name, starts it, and leaves. The window that made it may close meanwhile.
 //   ClaudeBoardTray.exe --face         writes to face.txt which typeface the panel can use
 // It must live outside AppData: Claude is a packaged app, so what its windows write there is kept in a private copy that nothing else sees.
-// Files, all in this program's own folder: state.json (written by the board), usage.json, resident.txt, running.txt, version.txt and error.txt (written here), round.ttf (the board's rounded typeface, optional).
+// Files, all in this program's own folder: panes.json (the small windows and their places), pet-*.png (the pet's acts), panes.ask and say.txt (messages from and to the board), state.json (written by the board), usage.json, resident.txt, running.txt, version.txt and error.txt (written here), round.ttf (the board's rounded typeface, optional).
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -27,7 +27,7 @@ static class Program {
     public const string Link = "Local\\ClaudeBoard.Link", One = "Local\\ClaudeBoard.Resident", Quit = "Local\\ClaudeBoard.Quit", Linked = "Local\\ClaudeBoard.Linked";
     public static readonly string Dir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
 
-    public const string Version = "3";                                    // the same as KEEP in the board's page
+    public const string Version = "4";                                    // the same as KEEP in the board's page
     // Two languages. The board's page says which in state.json; until then the display language of Windows decides.
     public static string Lang = "";
     public static bool English { get { return Lang != "" ? Lang == "en" : !System.Globalization.CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase); } }
@@ -85,7 +85,12 @@ static class Program {
             bool up = false;                                          // say whether the resident is really there
             for (int i = 0; i < 80 && !up; i++) { try { using (Mutex.OpenExisting(One)) up = Read("running.txt") == Version; } catch { } if (!up) Thread.Sleep(250); }
             Console.WriteLine(up ? "resident yes" : "resident no");
+            string said = ""; object once = new object();
+            Action pass = delegate { lock (once) { string t = Read("say.txt"); var p = t.Split(' '); long at; if (t == said || p.Length != 2 || !long.TryParse(p[1], out at) || (DateTime.UtcNow - new DateTime(at, DateTimeKind.Utc)).TotalSeconds > 60) return; said = t; Console.WriteLine("say " + p[0]); } };
+            FileSystemWatcher ear = null; try { ear = new FileSystemWatcher(Dir, "say.txt"); FileSystemEventHandler on = delegate { Thread.Sleep(20); pass(); }; ear.Changed += on; ear.Created += on; ear.EnableRaisingEvents = true; } catch { }
+            pass();
             try { while (Console.In.ReadLine() != null) { } } catch { }
+            GC.KeepAlive(ear);
             try { link.ReleaseMutex(); } catch { }
         }
         return 0;
@@ -100,6 +105,7 @@ class Board {
     public List<Next> Nexts = new List<Next>();
     public DateTime UsageAt = DateTime.MinValue, Renew = DateTime.MinValue, DuetReset = DateTime.MinValue, DuetAt = DateTime.MinValue;
     public double DuetUsed = -1, DuetTotal = 0;
+    public List<Job> Jobs = new List<Job>(); public DateTime LastEnd = DateTime.MinValue, StateAt = DateTime.MinValue; public bool LastOk = true;
 
     static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
     public static DateTime When(object ms) { double d = Num(ms); return d <= 0 ? DateTime.MinValue : Epoch.AddMilliseconds(d).ToLocalTime(); }
@@ -115,6 +121,12 @@ class Board {
         if (rows != null && at >= UsageAt) {
             UsageAt = at; Meters.Clear();
             foreach (object r in rows) { var m = r as IDictionary<string, object>; if (m != null) Meters.Add(new Meter { Key = Convert.ToString(Get(m, "k")), Pct = Num(Get(m, "pct")), Reset = When(Get(m, "reset")) }); }
+        }
+        if (o.ContainsKey("jobs")) {
+            Jobs.Clear(); try { StateAt = File.GetLastWriteTime(file); } catch { }
+            foreach (string part in new[] { "jobs", "code" }) { var l = Get(o, part) as IEnumerable; if (l != null) foreach (object r in l) { var m = r as IDictionary<string, object>; if (m != null) Jobs.Add(new Job { Title = Convert.ToString(Get(m, "title")), Step = Convert.ToString(Get(m, "step")), Status = Convert.ToString(Get(m, "status")), Start = When(Get(m, "start")), Done = (int)Num(Get(m, "done")), Total = (int)Num(Get(m, "total")), Auto = Get(m, "auto") is bool && (bool)Get(m, "auto") }); } }
+            Jobs.Sort(delegate(Job a, Job b) { int x = a.Status == "waiting" ? 0 : a.Auto ? 2 : 1, y = b.Status == "waiting" ? 0 : b.Auto ? 2 : 1; return x != y ? x - y : b.Start.CompareTo(a.Start); });
+            var past = Get(o, "past") as IEnumerable; if (past != null) { LastEnd = DateTime.MinValue; foreach (object r in past) { var m = r as IDictionary<string, object>; DateTime t = m == null ? DateTime.MinValue : When(Get(m, "end")); if (t > LastEnd) { LastEnd = t; LastOk = !(Get(m, "ok") is bool) || (bool)Get(m, "ok"); } } }
         }
         var next = Get(o, "next") as IEnumerable;
         if (next != null) { Nexts.Clear(); foreach (object r in next) { var m = r as IDictionary<string, object>; if (m != null) Nexts.Add(new Next { At = When(Get(m, "t")), Name = Convert.ToString(Get(m, "name")) }); } }
@@ -135,7 +147,7 @@ class Resident : ApplicationContext {
     readonly Control ui = new Control();
     readonly Board board = new Board();
     readonly System.Windows.Forms.Timer clock = new System.Windows.Forms.Timer(), warm = new System.Windows.Forms.Timer();
-    readonly Flyout fly;
+    readonly Flyout fly; readonly PaneSet panes; readonly ToolStripMenuItem small = new ToolStripMenuItem(), large = new ToolStripMenuItem(); FileSystemWatcher asks; DateTime lost = DateTime.MinValue;
     readonly string state = Path.Combine(Program.Dir, "state.json"), usage = Path.Combine(Program.Dir, "usage.json");
     readonly ToolStripMenuItem full = new ToolStripMenuItem(), now = new ToolStripMenuItem(), auto = new ToolStripMenuItem(), quit = new ToolStripMenuItem();
     FileSystemWatcher watch; bool covered = true, reading; DateTime tried = DateTime.MinValue; IntPtr handle = IntPtr.Zero;
@@ -145,19 +157,22 @@ class Resident : ApplicationContext {
 
     public Resident() {
         IntPtr made = ui.Handle; GC.KeepAlive(made);
-        fly = new Flyout(board, OpenBoard);
+        fly = new Flyout(board, OpenBoard); panes = new PaneSet(board, Tell); panes.Live = delegate { return covered || (DateTime.Now - lost).TotalSeconds < 10 || (DateTime.Now - board.StateAt).TotalMinutes < 3; };
         var menu = new ContextMenuStrip();
-        full.Click += delegate { OpenBoard(); }; menu.Items.Add(full);
+        full.Click += delegate { OpenBoard(); }; menu.Items.Add(full); large.Click += delegate { Tell("big"); }; menu.Items.Add(large); menu.Items.Add(small);
         now.Click += delegate { tried = DateTime.MinValue; ReadUsage(); }; menu.Items.Add(now);
         auto.Checked = RunValue() != null; auto.Click += delegate { SetRun(!auto.Checked); auto.Checked = RunValue() != null; }; menu.Items.Add(auto);
         menu.Items.Add(new ToolStripSeparator());
         quit.Click += delegate { End(); }; menu.Items.Add(quit); menu.Opening += delegate { Label(); };
+        menu.Opening += delegate { small.DropDownItems.Clear(); foreach (string k in PaneSet.Kinds) { string kind = k; var i = new ToolStripMenuItem(PaneSet.Name(kind)) { Checked = panes.IsOn(kind) }; i.Click += delegate { panes.Show(kind, !panes.IsOn(kind)); }; small.DropDownItems.Add(i); } }; small.DropDownItems.Add("…");
         tray.ContextMenuStrip = menu;
         tray.MouseClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) fly.Toggle(); };
         tray.MouseDoubleClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) OpenBoard(); };
         board.Load(usage); board.Load(state); Label();
         try { watch = new FileSystemWatcher(Program.Dir, "state.json"); FileSystemEventHandler on = delegate { Later(delegate { board.Load(state); Refresh(); }); }; watch.Changed += on; watch.Created += on; watch.Renamed += delegate { Later(delegate { board.Load(state); Refresh(); }); }; watch.EnableRaisingEvents = true; } catch { }
-        clock.Interval = 30000; clock.Tick += delegate { Refresh(); if (!covered && (DateTime.Now - board.UsageAt).TotalMinutes > 10) ReadUsage(); }; clock.Start();
+        try { asks = new FileSystemWatcher(Program.Dir, "panes.ask"); FileSystemEventHandler asked = delegate { Action act = panes.Asked(); if (act != null) Later(delegate { act(); }); }; asks.Created += asked; asks.Changed += asked; asks.Renamed += delegate { asked(null, null); }; asks.EnableRaisingEvents = true; } catch { }
+        Later(delegate { Action act = panes.Asked(); panes.Start(); if (act != null) act(); });
+        clock.Interval = 30000; clock.Tick += delegate { Refresh(); panes.Clock(); if (!covered && (DateTime.Now - board.UsageAt).TotalMinutes > 10) ReadUsage(); }; clock.Start();
         warm.Interval = 1500; warm.Tick += delegate { warm.Stop(); Flyout.Face(); };      // so that the first click finds the typeface ready
         Start(WatchLink); Start(WatchQuit);
     }
@@ -184,10 +199,10 @@ class Resident : ApplicationContext {
     }
     void WatchQuit() { using (var q = new EventWaitHandle(false, EventResetMode.AutoReset, Program.Quit)) { q.WaitOne(); Later(End); } }
 
-    void Cover(bool on) { covered = on; try { File.WriteAllText(Path.Combine(Program.Dir, "resident.txt"), (on ? "behind " : "shown ") + DateTime.UtcNow.ToString("o")); } catch { } if (on) { fly.Hide(); tray.Visible = false; } else { Refresh(); tray.Visible = true; warm.Start(); if ((DateTime.Now - board.UsageAt).TotalMinutes > 2) ReadUsage(); } }
-    void Label() { full.Text = Program.Say("打開完整面板", "Open the board"); now.Text = Program.Say("立即更新用量", "Refresh usage now"); auto.Text = Program.Say("開機時自動啟動", "Start with Windows"); quit.Text = Program.Say("結束", "Quit"); }
+    void Cover(bool on) { covered = on; lost = DateTime.Now; try { File.WriteAllText(Path.Combine(Program.Dir, "resident.txt"), (on ? "behind " : "shown ") + DateTime.UtcNow.ToString("o")); } catch { } if (on) { fly.Hide(); tray.Visible = false; panes.Refresh(); } else { Refresh(); tray.Visible = true; warm.Start(); if ((DateTime.Now - board.UsageAt).TotalMinutes > 2) ReadUsage(); } }
+    void Label() { large.Text = Program.Say("打開大畫面", "Open the big view"); small.Text = Program.Say("小視窗", "Small windows"); full.Text = Program.Say("打開完整面板", "Open the board"); now.Text = Program.Say("立即更新用量", "Refresh usage now"); auto.Text = Program.Say("開機時自動啟動", "Start with Windows"); quit.Text = Program.Say("結束", "Quit"); }
     void Refresh() {
-        if (covered) return;
+        panes.Refresh(); if (covered) return;
         var five = board.Of("five"); var week = board.Of("week"); var next = board.Upcoming(0);
         string tip = board.UsageAt == DateTime.MinValue ? Program.Say("Claude 狀態板", "Claude Status Board") : Program.Say("五小時 ", "5-hour ") + Flyout.Pc(five) + Program.Say("，每週 ", ", weekly ") + Flyout.Pc(week);
         if (next != null) tip += Program.Say("\n下一個 ", "\nNext ") + Flyout.Clock(next.At) + " " + next.Name;
@@ -233,9 +248,11 @@ class Resident : ApplicationContext {
         if (shortcut == null) { fly.Hide(); tray.ShowBalloonTip(4000, Program.Say("找不到狀態板的捷徑", "Cannot find the board's shortcut"), Program.Say("請從 Claude 桌面版的 File > Apps 打開。", "Open it from File > Apps in the Claude desktop app."), ToolTipIcon.Info); return; }
         string go = shortcut; fly.Opening(); Start(delegate { try { Process.Start(go); } catch { shortcut = null; } });
     }
+    // Something for the board's page: "panel" or "big". Its link reads the file and passes it on; a board that is closed is opened first.
+    void Tell(string what) { try { File.WriteAllText(Path.Combine(Program.Dir, "say.txt"), what + " " + DateTime.UtcNow.Ticks); } catch { } if (!covered) OpenBoard(); }
     static object RunValue() { try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey)) return k == null ? null : k.GetValue(RunName); } catch { return null; } }
     static void SetRun(bool on) { try { using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey)) { if (on) k.SetValue(RunName, "\"" + Assembly.GetExecutingAssembly().Location + "\""); else k.DeleteValue(RunName, false); } } catch { } }
-    void End() { if (File.Exists(Path.Combine(Program.Dir, "remove.flag"))) SetRun(false); tray.Visible = false; tray.Dispose(); ExitThread(); }
+    void End() { if (File.Exists(Path.Combine(Program.Dir, "remove.flag"))) SetRun(false); panes.Close(); tray.Visible = false; tray.Dispose(); ExitThread(); }
 }
 
 static class Usage {
@@ -264,13 +281,12 @@ static class Usage {
 }
 
 // The small panel above the icon. No taskbar button; it goes away with a click anywhere else.
-class Flyout : Form {
+class Flyout : Paper {
     readonly Board b; readonly MethodInvoker open; readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer();
-    float s = 1, grow; DateTime gone = DateTime.MinValue; RectangleF button; bool hot, opening; readonly System.Windows.Forms.Timer patience = new System.Windows.Forms.Timer();
-    static readonly Color Bg = Color.FromArgb(31, 30, 29), Ink = Color.FromArgb(243, 240, 232), Mut = Color.FromArgb(170, 163, 153), Line = Color.FromArgb(57, 54, 51), Orange = Color.FromArgb(217, 119, 87), Bad = Color.FromArgb(255, 145, 132);
+    DateTime gone = DateTime.MinValue; RectangleF button; bool hot, opening; readonly System.Windows.Forms.Timer patience = new System.Windows.Forms.Timer();
 
     public Flyout(Board board, MethodInvoker openBoard) {
-        b = board; open = openBoard; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; StartPosition = FormStartPosition.Manual; BackColor = Bg; DoubleBuffered = true; AutoScaleMode = AutoScaleMode.None;
+        b = board; open = openBoard; TopMost = true;
         anim.Interval = 16; anim.Tick += delegate { grow = Math.Min(1, grow + .07f); if (grow >= 1) anim.Stop(); Invalidate(); };
         patience.Interval = 12000; patience.Tick += delegate { opening = false; patience.Stop(); Invalidate(); };
         VisibleChanged += delegate { if (!Visible) { opening = false; patience.Stop(); } };
@@ -291,13 +307,6 @@ class Flyout : Form {
     }
     int Rows() { int n = 0; while (n < 3 && b.Upcoming(n) != null) n++; return n; }
     int Tall() { return 42 + 88 + (b.HasDuet ? 50 : 0) + (b.Renew > DateTime.Now ? 26 : 0) + (Rows() > 0 ? 37 + Rows() * 27 : 0) + 62; }
-    public static GraphicsPath Round(RectangleF r, float c) { var p = new GraphicsPath(); c = Math.Min(c, Math.Min(r.Width, r.Height) / 2) * 2; if (c < 1) { p.AddRectangle(r); return p; } p.AddArc(r.X, r.Y, c, c, 180, 90); p.AddArc(r.Right - c, r.Y, c, c, 270, 90); p.AddArc(r.Right - c, r.Bottom - c, c, c, 0, 90); p.AddArc(r.X, r.Bottom - c, c, c, 90, 90); p.CloseFigure(); return p; }
-    public static string Pc(Meter m) { return m == null ? "—" : Math.Round(m.Pct) + "%"; }
-    public static string Clock(DateTime t) { int d = (t.Date - DateTime.Now.Date).Days; return (d == 0 ? "" : d == 1 ? Say("明天 ", t.ToString("ddd ", Inv)) : Day(t) + " ") + t.ToString("HH:mm"); }
-    static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
-    static string Say(string zh, string en) { return Program.Say(zh, en); }
-    static string Day(DateTime t) { return Say(t.Month + "/" + t.Day, t.ToString("MMM d", Inv)); }
-    static string Span(DateTime t) { var d = t - DateTime.Now; if (Program.English) return d.TotalMinutes < 60 ? Math.Max(1, (int)d.TotalMinutes) + "m" : d.TotalHours < 24 ? (int)d.TotalHours + "h" + (d.Minutes > 0 ? " " + d.Minutes + "m" : "") : (int)d.TotalDays + "d"; return d.TotalMinutes < 60 ? Math.Max(1, (int)d.TotalMinutes) + " 分後" : d.TotalHours < 24 ? (int)d.TotalHours + " 小時" + (d.Minutes > 0 ? " " + d.Minutes + " 分" : "") + "後" : (int)d.TotalDays + " 天後"; }
 
     protected override void OnPaint(PaintEventArgs e) {
         var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAlias; g.Clear(Bg);
@@ -312,6 +321,20 @@ class Flyout : Form {
         using (var p = Round(button, 10 * s)) using (var f = new SolidBrush(opening ? Color.FromArgb(150, 92, 72) : hot ? Color.FromArgb(232, 135, 103) : Orange)) g.FillPath(f, p);
         string label = opening ? Say("正在打開…", "Opening…") : Say("打開完整面板", "Open the board"); using (var f = F(label, text)) using (var q = Set(StringAlignment.Center)) using (var k = new SolidBrush(Color.FromArgb(29, 18, 13))) g.DrawString(label, f, k, button, q);
     }
+}
+
+// Common to the panel and the small windows: colours, type and marks, as in the board's page.
+class Paper : Form {
+    protected float s = 1, grow = 1;
+    protected static readonly Color Bg = Color.FromArgb(31, 30, 29), Ink = Color.FromArgb(243, 240, 232), Mut = Color.FromArgb(170, 163, 153), Line = Color.FromArgb(57, 54, 51), Orange = Color.FromArgb(217, 119, 87), Bad = Color.FromArgb(255, 145, 132);
+    protected Paper() { FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; BackColor = Bg; DoubleBuffered = true; AutoScaleMode = AutoScaleMode.None; }
+    public static GraphicsPath Round(RectangleF r, float c) { var p = new GraphicsPath(); c = Math.Min(c, Math.Min(r.Width, r.Height) / 2) * 2; if (c < 1) { p.AddRectangle(r); return p; } p.AddArc(r.X, r.Y, c, c, 180, 90); p.AddArc(r.Right - c, r.Y, c, c, 270, 90); p.AddArc(r.Right - c, r.Bottom - c, c, c, 0, 90); p.AddArc(r.X, r.Bottom - c, c, c, 90, 90); p.CloseFigure(); return p; }
+    public static string Pc(Meter m) { return m == null ? "—" : Math.Round(m.Pct) + "%"; }
+    public static string Clock(DateTime t) { int d = (t.Date - DateTime.Now.Date).Days; return (d == 0 ? "" : d == 1 ? Say("明天 ", t.ToString("ddd ", Inv)) : Day(t) + " ") + t.ToString("HH:mm"); }
+    static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
+    protected static string Day(DateTime t) { return Say(t.Month + "/" + t.Day, t.ToString("MMM d", Inv)); }
+    protected static string Say(string zh, string en) { return Program.Say(zh, en); }
+    protected static string Span(DateTime t) { var d = t - DateTime.Now; if (Program.English) return d.TotalMinutes < 60 ? Math.Max(1, (int)d.TotalMinutes) + "m" : d.TotalHours < 24 ? (int)d.TotalHours + "h" + (d.Minutes > 0 ? " " + d.Minutes + "m" : "") : (int)d.TotalDays + "d"; return d.TotalMinutes < 60 ? Math.Max(1, (int)d.TotalMinutes) + " 分後" : d.TotalHours < 24 ? (int)d.TotalHours + " 小時" + (d.Minutes > 0 ? " " + d.Minutes + " 分" : "") + "後" : (int)d.TotalDays + " 天後"; }
     // The board's own rounded face, read from round.ttf the first time the panel opens. A line with a character it lacks is set whole in the Windows face.
     static PrivateFontCollection own; static FontFamily round; static DateTime faceAt = DateTime.MinValue; static readonly HashSet<char> has = new HashSet<char>();
     public static void Face() {
@@ -347,18 +370,239 @@ class Flyout : Form {
         }
     }
     static bool Mine(string t) { if (round == null) return false; foreach (char c in t) if (!has.Contains(c)) return false; return true; }
-    Font F(string t, float px) { return Mine(t) ? new Font(round, px * s, FontStyle.Regular, GraphicsUnit.Pixel) : new Font(Program.English ? "Segoe UI" : "Microsoft JhengHei UI", px * s, FontStyle.Bold, GraphicsUnit.Pixel); }
-    static StringFormat Set(StringAlignment a) { return new StringFormat(StringFormat.GenericTypographic) { Alignment = a, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap }; }
+    protected Font F(string t, float px) { return Mine(t) ? new Font(round, px * s, FontStyle.Regular, GraphicsUnit.Pixel) : new Font(Program.English ? "Segoe UI" : "Microsoft JhengHei UI", px * s, FontStyle.Bold, GraphicsUnit.Pixel); }
+    protected static StringFormat Set(StringAlignment a) { return new StringFormat(StringFormat.GenericTypographic) { Alignment = a, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap }; }
     // y is the top of a line box 1.45 times the size, as in the board's page
-    void T(Graphics g, string t, float px, Color c, float x, float y, float w, bool right) { using (var f = F(t, px)) using (var k = new SolidBrush(c)) using (var q = Set(right ? StringAlignment.Far : StringAlignment.Near)) g.DrawString(t, f, k, new RectangleF(x * s, y * s, w * s, px * 1.45f * s), q); }
-    void Cell(Graphics g, string name, Meter m, float x, float y, float w, float big, float small) {
+    protected void T(Graphics g, string t, float px, Color c, float x, float y, float w, bool right) { using (var f = F(t, px)) using (var k = new SolidBrush(c)) using (var q = Set(right ? StringAlignment.Far : StringAlignment.Near)) g.DrawString(t, f, k, new RectangleF(x * s, y * s, w * s, px * 1.45f * s), q); }
+    protected void Cell(Graphics g, string name, Meter m, float x, float y, float w, float big, float small) {
         bool high = m != null && m.Pct >= 85; T(g, name, small, Mut, x, y, w, false); T(g, m == null ? "—" : Math.Round(m.Pct * Ease()) + "%", big, high ? Bad : Ink, x, y + 16, w, false);
         Bar(g, x, y + 51, w, m == null ? 0 : m.Pct / 100, high ? Bad : Orange);
         T(g, m == null ? Say("還沒讀到", "Not read yet") : m.Reset == DateTime.MinValue ? Say("還沒開始計時", "Not started yet") : Say(Span(m.Reset) + "重置", "Resets in " + Span(m.Reset)), small, Mut, x, y + 62, w, false);
     }
-    double Ease() { double k = 1 - grow; return 1 - k * k * k; }
-    void Bar(Graphics g, float x, float y, float w, double share, Color c) {
+    protected double Ease() { double k = 1 - grow; return 1 - k * k * k; }
+    protected void Bar(Graphics g, float x, float y, float w, double share, Color c) {
         using (var p = Round(new RectangleF(x * s, y * s, w * s, 7 * s), 3.5f * s)) using (var f = new SolidBrush(Line)) g.FillPath(f, p);
         float v = (float)(Math.Min(1, share) * Ease() * w); if (v > 1) using (var p = Round(new RectangleF(x * s, y * s, Math.Max(7, v) * s, 7 * s), 3.5f * s)) using (var f = new SolidBrush(c)) g.FillPath(f, p);
+    }
+}
+
+// ---------- small windows: any number at once, each dragged to any screen and kept there ----------
+class Job { public string Title, Step, Status; public DateTime Start; public int Done, Total; public bool Auto; }
+
+class Spot { public bool On, Top = true, Set; public int X, Y; public double Size = 1; }
+
+class PaneSet {
+    public static readonly string[] Kinds = { "bar", "jobs", "usage", "next", "pet" };
+    public static string Name(string kind) { return kind == "bar" ? Say("小條", "Small bar") : kind == "jobs" ? Say("工作", "Work") : kind == "usage" ? Say("用量", "Usage") : kind == "next" ? Say("接下來", "Next") : Say("貓頭鷹", "Owl"); }
+    static string Say(string zh, string en) { return Program.Say(zh, en); }
+    public readonly Board Board; public readonly Action<string> Open; public Func<bool> Live; public bool Main;
+    readonly Dictionary<string, Spot> spots = new Dictionary<string, Spot>(); readonly Dictionary<string, Pane> shown = new Dictionary<string, Pane>();
+    readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer(); readonly string file = Path.Combine(Program.Dir, "panes.json"), ask = Path.Combine(Program.Dir, "panes.ask");
+    // what the pet is doing
+    public string Mood = "idle"; public int Frame; string cheer; DateTime cheerUntil = DateTime.MinValue, asleepAt = DateTime.Now.AddSeconds(60), wakeAt = DateTime.MinValue, moodAt = DateTime.Now, newest = DateTime.MinValue;
+
+    public PaneSet(Board board, Action<string> open) {
+        Board = board; Open = open; foreach (string k in Kinds) spots[k] = new Spot();
+        try {
+            var o = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(file, Encoding.UTF8)) as IDictionary<string, object>;
+            foreach (string k in Kinds) { var m = o != null && o.ContainsKey(k) ? o[k] as IDictionary<string, object> : null; if (m == null) continue; var p = spots[k]; p.On = Flag(m, "on"); p.Top = Flag(m, "top"); p.Set = Flag(m, "set"); p.X = (int)Num(m, "x"); p.Y = (int)Num(m, "y"); p.Size = Math.Max(.7, Math.Min(2.5, Num(m, "size"))); }
+        } catch { }
+        anim.Tick += delegate { Step(); };
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += delegate { foreach (var p in new List<Pane>(shown.Values)) p.Settle(); };
+    }
+    static bool Flag(IDictionary<string, object> m, string k) { object v; return m.TryGetValue(k, out v) && v is bool && (bool)v; }
+    static double Num(IDictionary<string, object> m, string k) { object v; return m.TryGetValue(k, out v) ? Board.Num(v) : 0; }
+    public bool IsOn(string kind) { return spots[kind].On; }
+    public IEnumerable<Pane> Shown { get { return shown.Values; } }
+    public void Save() {
+        var o = new Dictionary<string, object>(); foreach (string k in Kinds) { var p = spots[k]; o[k] = new Dictionary<string, object> { { "on", p.On }, { "top", p.Top }, { "set", p.Set }, { "x", p.X }, { "y", p.Y }, { "size", p.Size } }; }
+        try { File.WriteAllText(file, new JavaScriptSerializer().Serialize(o), new UTF8Encoding(false)); } catch { }
+    }
+    public void Start() { foreach (string k in Kinds) if (spots[k].On) Show(k, true); }
+    // The board's page asks through a file: { "bar": true, "pet": false, "at": "main" }; at is where a window goes that has no place yet
+    public Action Asked() {                                                                     // reading may have to wait a moment for the writer, so it is done off the window thread
+        for (int i = 0; i < 6 && File.Exists(ask); i++) try { string t = File.ReadAllText(ask, Encoding.UTF8); if (t.Trim() == "") { Thread.Sleep(40); continue; } File.Delete(ask); return delegate { Apply(t); }; } catch { Thread.Sleep(40); }
+        return null;
+    }
+    void Apply(string text) {
+        try { var o = new JavaScriptSerializer().DeserializeObject(text) as IDictionary<string, object>; if (o == null) return; Main = o.ContainsKey("at") && Convert.ToString(o["at"]) == "main"; foreach (string k in Kinds) if (o.ContainsKey(k) && o[k] is bool) Show(k, (bool)o[k]); } catch { }
+    }
+    public void Show(string kind, bool on) {
+        Pane p; bool has = shown.TryGetValue(kind, out p);
+        if (on && !has) { Paper.Face(); shown[kind] = p = new Pane(kind, this, spots[kind]); p.Settle(); p.Show(); p.Draw(); }
+        if (!on && has) { shown.Remove(kind); p.Close(); p.Dispose(); }
+        spots[kind].On = on; Save(); if (HasPet) Wake(); else { anim.Stop(); Pets.Forget(); }
+    }
+    public void Refresh() {
+        DateTime last = Board.LastEnd; if (newest != DateTime.MinValue && last > newest && (DateTime.Now - last).TotalMinutes < 3) Cheer(Board.LastOk); if (last > newest || newest == DateTime.MinValue) newest = last == DateTime.MinValue ? DateTime.Now : last;
+        if (Working) Wake(); else if (Mood != "idle" && Mood != "doze") Wake();
+        foreach (var p in shown.Values) p.Settle(); Repaint();
+    }
+    void Repaint() { foreach (var p in shown.Values) p.Draw(); }
+    public void Close() { foreach (var p in new List<Pane>(shown.Values)) { p.Close(); p.Dispose(); } shown.Clear(); anim.Stop(); }
+
+    // ---- the pet: about ten frames a second while it is awake; after a minute with nothing to do it sleeps, and nothing is drawn
+    bool HasPet { get { return shown.ContainsKey("bar") || shown.ContainsKey("pet"); } }
+    public bool Working { get { return Live() && Board.Jobs.Count > 0; } }
+    public void Cheer(bool ok) { cheer = ok ? "done" : "fail"; cheerUntil = DateTime.Now.AddSeconds(3.6); Wake(); }
+    public void Wake() { asleepAt = DateTime.Now.AddSeconds(60); if (HasPet && (!anim.Enabled || anim.Interval > 500)) { anim.Interval = 60; anim.Start(); } }
+    static readonly Regex Looking = new Regex("查|搜|找|讀|看|檢|確認|測|驗|\\b(search|look|read|find|check|review|test|verif|research|compar)", RegexOptions.IgnoreCase);
+    string Pick() {
+        var j = Working ? Board.Jobs[0] : null; if (j != null && j.Status == "waiting") return "wait";
+        if (cheerUntil > DateTime.Now) return cheer; if (j != null) return j.Auto || Looking.IsMatch(j.Step) ? "look" : "type";
+        if (!Pets.Has("doze")) return "idle"; if (DateTime.Now > asleepAt) return "doze";
+        double t = (DateTime.Now - moodAt).TotalSeconds; return Mood == "idle" ? (t > 14 ? "doze" : "idle") : Mood == "doze" ? (t > 8 ? "idle" : "doze") : "idle";      // nodding off now and then
+    }
+    void Step() {
+        if (!HasPet) { anim.Stop(); return; }
+        string m = Pick(); if (m != Mood) { Mood = m; Frame = 0; moodAt = DateTime.Now; } else Frame++;
+        if (!Working && DateTime.Now > asleepAt && (Mood == "doze" || !Pets.Has("doze")) && Frame > 16) { anim.Stop(); wakeAt = DateTime.Now.AddMinutes(3); }
+        double t = (DateTime.Now - moodAt).TotalSeconds; if (Mood == "wait" && t > 10 && t % 20 > 6) { anim.Interval = (int)((20 - t % 20) * 1000) + 50; return; }      // it calls out six seconds in every twenty
+        anim.Interval = Math.Max(40, 1000 / Pets.Rate(Mood)); foreach (var p in shown.Values) p.Move1();
+    }
+    public void Clock() { if (!anim.Enabled && HasPet && DateTime.Now > wakeAt) Wake(); }                       // now and then it looks up
+}
+
+// The pet's acts, drawn beforehand: pet-idle.png and so on, each an upright strip of square frames. Only the act in use is in memory.
+static class Pets {
+    static readonly Dictionary<string, int> rates = new Dictionary<string, int> { { "idle", 6 }, { "type", 12 }, { "look", 8 }, { "wait", 12 }, { "done", 15 }, { "fail", 12 } };
+    class Act { public string Name; public Bitmap Strip, One; public Bitmap[] All; public int Last = -1; public void Free() { if (Strip != null) Strip.Dispose(); if (One != null) One.Dispose(); if (All != null) foreach (var b in All) if (b != null) b.Dispose(); } }
+    static readonly Dictionary<int, Act> held = new Dictionary<int, Act>(); static readonly Dictionary<string, DateTime> missing = new Dictionary<string, DateTime>();
+    public static bool Has(string act) { return rates.ContainsKey(act); }
+    public static int Rate(string act) { int r; return rates.TryGetValue(act, out r) ? r : 6; }
+    public static void Forget() { foreach (var a in held.Values) a.Free(); held.Clear(); missing.Clear(); }
+    static void Scale(Bitmap strip, int i, Bitmap to, bool fine) {
+        int e = strip.Width; using (var g = Graphics.FromImage(to)) { g.CompositingMode = CompositingMode.SourceCopy; g.InterpolationMode = fine ? InterpolationMode.HighQualityBicubic : InterpolationMode.Bilinear; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.DrawImage(strip, new Rectangle(0, 0, to.Width, to.Height), new Rectangle(0, i * e, e, e), GraphicsUnit.Pixel); }
+    }
+    public static Bitmap Get(string act, int frame, int px) {
+        Act a; if (!held.TryGetValue(px, out a) || a.Name != act) {
+            DateTime when; if (missing.TryGetValue(act, out when) && (DateTime.Now - when).TotalSeconds < 5) return null;
+            var n = new Act { Name = act };
+            try {
+                using (var m = new MemoryStream(File.ReadAllBytes(Path.Combine(Program.Dir, "pet-" + act + ".png")))) using (var raw = new Bitmap(m)) {
+                    int count = Math.Max(1, raw.Height / raw.Width); n.All = new Bitmap[count];
+                    if (px > 260) { n.Strip = new Bitmap(raw.Width, raw.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb); using (var g = Graphics.FromImage(n.Strip)) g.DrawImage(raw, new Rectangle(0, 0, raw.Width, raw.Height), new Rectangle(0, 0, raw.Width, raw.Height), GraphicsUnit.Pixel); n.One = new Bitmap(px, px, System.Drawing.Imaging.PixelFormat.Format32bppPArgb); }
+                    else for (int i = 0; i < count; i++) { n.All[i] = new Bitmap(px, px, System.Drawing.Imaging.PixelFormat.Format32bppPArgb); Scale(raw, i, n.All[i], true); }
+                }
+            } catch { n.Free(); missing[act] = DateTime.Now; return null; }
+            if (a != null) a.Free(); if (held.Count > 3) Forget(); held[px] = a = n;
+        }
+        int k = frame % a.All.Length; if (a.Strip == null) return a.All[k]; if (a.Last != k) { Scale(a.Strip, k, a.One, false); a.Last = k; } return a.One;       // a large one is scaled as it goes
+    }
+}
+
+class Pane : Paper {
+    readonly string kind; readonly PaneSet set; readonly Spot spot; readonly Board b; Point grip; bool held, slid; Rectangle petAt;
+    static readonly bool Windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
+    static readonly Color Dark = Color.FromArgb(29, 18, 13), Peach = Color.FromArgb(247, 183, 159), Amber = Color.FromArgb(255, 198, 92);
+
+    public Pane(string kind, PaneSet set, Spot spot) {
+        this.kind = kind; this.set = set; this.spot = spot; b = set.Board; Text = PaneSet.Name(kind); TopMost = spot.Top; BackColor = Bg;
+        MouseDown += delegate(object o, MouseEventArgs e) { if (e.Button == MouseButtons.Left) { held = true; slid = false; grip = e.Location; } };
+        MouseMove += delegate(object o, MouseEventArgs e) {
+            if (!held) { if (kind == "bar" || kind == "pet") set.Wake(); return; }
+            if (!slid && Math.Abs(e.X - grip.X) < 5 && Math.Abs(e.Y - grip.Y) < 5) return; slid = true;
+            int x = Left + e.X - grip.X, y = Top + e.Y - grip.Y; var a = Screen.FromPoint(new Point(x + Width / 2, y + Height / 2)).WorkingArea; int near = (int)(14 * s), gap = (int)(10 * s);
+            if (Math.Abs(x - a.Left - gap) < near) x = a.Left + gap; if (Math.Abs(x + Width - a.Right + gap) < near) x = a.Right - gap - Width; if (Math.Abs(y - a.Top - gap) < near) y = a.Top + gap; if (Math.Abs(y + Height - a.Bottom + gap) < near) y = a.Bottom - gap - Height;
+            Location = new Point(x, y); if (kind == "pet") Draw();
+        };
+        MouseUp += delegate(object o, MouseEventArgs e) { if (!held) return; held = false; if (slid) Keep(); else if (kind == "pet") set.Cheer(true); };
+        MouseDoubleClick += delegate(object o, MouseEventArgs e) { if (e.Button == MouseButtons.Left) set.Open("open"); };
+        var menu = new ContextMenuStrip(); menu.Opening += delegate { Fill(menu); SetForegroundWindow(Handle); }; Fill(menu); ContextMenuStrip = menu;          // brought to the front, or a click elsewhere would not close the menu
+    }
+    void Fill(ContextMenuStrip menu) {
+        menu.Items.Clear(); menu.Items.Add(Say("打開面板", "Open the panel"), null, delegate { set.Open("panel"); }); menu.Items.Add(Say("打開大畫面", "Open the big view"), null, delegate { set.Open("big"); }); menu.Items.Add(new ToolStripSeparator());
+        var top = new ToolStripMenuItem(Say("永遠在最上層", "Always on top")) { Checked = spot.Top }; top.Click += delegate { spot.Top = TopMost = !spot.Top; set.Save(); }; menu.Items.Add(top);
+        var size = new ToolStripMenuItem(Say("大小", "Size")); foreach (var z in new[] { new KeyValuePair<string, double>(Say("小", "Small"), .8), new KeyValuePair<string, double>(Say("中", "Medium"), 1), new KeyValuePair<string, double>(Say("大", "Large"), 1.4), new KeyValuePair<string, double>(Say("特大", "Extra large"), 2) }) { double v = z.Value; var i = new ToolStripMenuItem(z.Key) { Checked = Math.Abs(spot.Size - v) < .05 }; i.Click += delegate { spot.Size = v; Settle(); Draw(); set.Save(); }; size.DropDownItems.Add(i); } menu.Items.Add(size);
+        menu.Items.Add(Say("關閉這個視窗", "Close this window"), null, delegate { set.Show(kind, false); });
+    }
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x80 | 0x08000000; if (Windows && kind == "pet") p.ExStyle |= 0x80000; else p.ClassStyle |= 0x20000; return p; } }   // tool window that never takes the keyboard; the pet is see-through
+
+    // ---- size and place: it grows away from the nearer edge; when its screen is taken away it waits on another one and goes back later
+    int Lines { get { return kind == "jobs" ? Math.Max(1, Math.Min(5, Jobs.Count)) : kind == "next" ? Math.Max(1, Soon().Count) : 0; } }
+    List<int> Soon() { var l = new List<int>(); var names = new List<string>(); for (int i = 0; i < 200 && l.Count < 6; i++) { var x = b.Upcoming(i); if (x == null) break; if (names.Contains(x.Name)) continue; names.Add(x.Name); l.Add(i); } return l; }      // each scheduled task once, at its next time
+    SizeF Want() { return kind == "bar" ? new SizeF(380, 104) : kind == "jobs" ? new SizeF(320, 46 + Lines * 58 + 6) : kind == "usage" ? new SizeF(320, 42 + 88 + (b.HasDuet ? 50 : 0) + (b.Renew > DateTime.Now ? 26 : 0) + 8) : kind == "next" ? new SizeF(300, 46 + Lines * 28 + 10) : new SizeF(180, 180); }
+    float s0; bool placed, away;
+    void Keep() { spot.X = Left; spot.Y = Top; spot.Set = true; away = false; set.Save(); }
+    public void Settle() {
+        if (s0 == 0) using (var g = CreateGraphics()) s0 = g.DpiX / 96f; s = (float)(s0 * spot.Size);
+        var w = Want(); int wide = (int)(w.Width * s), high = (int)(w.Height * s);
+        if (Width != wide || Height != high) {
+            var was = Bounds; Size = new Size(wide, high);
+            if (kind != "pet") { var old = Region; using (var p = Round(new RectangleF(0, 0, wide, high), 12 * s)) Region = new Region(p); if (old != null) old.Dispose(); }
+            if (placed && !held) { var a = Screen.FromRectangle(was).WorkingArea; Location = Inside(new Point(was.Left + was.Width / 2 > a.Left + a.Width / 2 ? was.Right - wide : was.Left, was.Top + was.Height / 2 > a.Top + a.Height / 2 ? was.Bottom - high : was.Top)); if (!away) Keep(); }
+        }
+        if (held) return; bool known = spot.Set && Seen(new Rectangle(spot.X, spot.Y, wide, high));
+        if (!placed) { placed = true; Location = known ? Inside(new Point(spot.X, spot.Y)) : Free(); if (spot.Set && !known) away = true; else Keep(); }
+        else if (away && known) { away = false; Location = Inside(new Point(spot.X, spot.Y)); }
+        else if (!Seen(Bounds)) { away = true; Location = Free(); }
+    }
+    static bool Seen(Rectangle r) { var c = new Point(r.Left + r.Width / 2, r.Top + r.Height / 2); foreach (var x in Screen.AllScreens) if (x.Bounds.Contains(c)) return true; return false; }
+    Point Inside(Point p) { var a = Screen.FromPoint(new Point(p.X + Width / 2, p.Y + Height / 2)).Bounds; return new Point(Math.Max(a.Left, Math.Min(a.Right - Width, p.X)), Math.Max(a.Top, Math.Min(a.Bottom - Height, p.Y))); }
+    // At first: up the right side of the second screen; with the big view there, of the main one; with a single screen up its left side, away from the board's own panel.
+    Point Free() {
+        Screen other = null; if (!set.Main) foreach (var x in Screen.AllScreens) if (!x.Primary) { other = x; break; }
+        var a = (other ?? Screen.PrimaryScreen).WorkingArea; bool right = other != null || set.Main; int gap = (int)(12 * s0), at = right ? a.Right - gap - Width : a.Left + gap;
+        for (int column = 0; column < 4; column++) {
+            int y = a.Bottom - gap - Height, next = at; bool hit = true;
+            while (hit && y >= a.Top) { hit = false; foreach (var p in set.Shown) if (p != this && p.placed && p.Bounds.IntersectsWith(new Rectangle(at, y, Width, Height))) { hit = true; y = p.Top - gap - Height; next = right ? Math.Min(next, p.Left - gap - Width) : Math.Max(next, p.Right + gap); } }
+            if (y >= a.Top) return new Point(at, y); at = next;
+        }
+        return new Point(a.Left + (a.Width - Width) / 2, a.Top + (a.Height - Height) / 2);
+    }
+
+    // ---- drawing
+    List<Job> Jobs { get { return set.Live() ? b.Jobs : new List<Job>(); } }
+    public void Draw() { if (!Visible) return; if (kind == "pet" && Windows) Float(); else Invalidate(); }
+    public void Move1() { if (kind == "pet") Draw(); else if (kind == "bar") Invalidate(petAt); }
+    static string Took(DateTime t) { var d = DateTime.Now - t; return d.TotalMinutes < 1 ? Say("剛開始", "just now") : d.TotalHours < 1 ? (int)d.TotalMinutes + Say(" 分", "m") : (int)d.TotalHours + Say(" 小時", "h") + (d.Minutes > 0 ? " " + d.Minutes + Say(" 分", "m") : ""); }
+    string Doing(Job j) { return (j.Status == "waiting" ? Say("在等你：", "Waiting for you: ") : "") + (j.Step == "" ? Say("進行中", "In progress") : j.Step); }
+    void Line3(Graphics g, float x, float y, float w, float h, double share, Color back, Color front) { using (var p = Round(new RectangleF(x * s, y * s, w * s, h * s), h * s / 2)) using (var f = new SolidBrush(back)) g.FillPath(f, p); float v = (float)(Math.Max(0, Math.Min(1, share)) * w); if (v > 1) using (var p = Round(new RectangleF(x * s, y * s, Math.Max(h, v) * s, h * s), h * s / 2)) using (var f = new SolidBrush(front)) g.FillPath(f, p); }
+
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAlias; var js = Jobs; var j = js.Count > 0 ? js[0] : null; float W = Width / s, H = Height / s;
+        if (kind == "pet") { g.Clear(Bg); var f = Pets.Get(set.Mood, set.Frame, Width); if (f != null) g.DrawImageUnscaled(f, 0, 0); return; }
+        if (kind == "bar") {
+            bool run = j != null && j.Status != "waiting", wait = j != null && !run; Color back = run ? Orange : wait ? Dark : Color.FromArgb(42, 40, 38), ink = run ? Dark : wait ? Peach : Ink, soft = run ? Color.FromArgb(70, 38, 26) : wait ? Color.FromArgb(214, 160, 140) : Mut, groove = Color.FromArgb(60, ink);
+            g.Clear(back); int px = (int)(94 * s), top = Height - (int)(95 * s); petAt = new Rectangle(0, 0, (int)((112 - 1) * s), Height); var f = Pets.Get(set.Mood, set.Frame, px); if (f != null) g.DrawImageUnscaled(f, (int)(9 * s), top); float x = f != null ? 112 : 16, w = W - x - 16;
+            if (!set.Live()) { T(g, Say("狀態板沒有開", "The board is closed"), 16, ink, x, 13, w, false); T(g, Say("點兩下打開", "Double-click to open it"), 13, soft, x, 37, w, false); }
+            else { var n = b.Upcoming(0); T(g, j != null ? (js.Count > 1 ? "(" + js.Count + ") " : "") + j.Title : Say("沒有收到工作回報", "No work reported"), 16, ink, x, 11, w, false); T(g, j != null ? Doing(j) : n != null ? Clock(n.At) + " " + n.Name : Say("沒有排定的流程", "Nothing scheduled"), 13, soft, x, 36, w, false); }
+            float half = (w - 14) / 2; int i = 0; foreach (string k in new[] { "five", "week" }) { var m = b.Of(k); float q = x + i++ * (half + 14); T(g, k == "five" ? Say("五小時", "5-hour") : Say("每週", "Weekly"), 13, ink, q, 62, half * .7f, false); T(g, Pc(m), 13, ink, q + half * .5f, 62, half * .5f, true); Line3(g, q, 83, half, 5, m == null ? 0 : m.Pct / 100, groove, m != null && m.Pct >= 85 && !run ? Bad : run ? Dark : Orange); }
+            if (j != null && j.Total > 0) using (var q = new SolidBrush(ink)) g.FillRectangle(q, 0, Height - 3 * s, Width * j.Done / (float)j.Total, 3 * s);
+            return;
+        }
+        g.Clear(Bg); float y = 14;
+        if (kind == "jobs") {
+            T(g, Say("工作", "Work"), 15, Ink, 16, y, 160, false); T(g, js.Count == 0 ? "" : js.Count + Say(" 件", js.Count == 1 ? " job" : " jobs"), 13, Mut, 160, y + 1, W - 176, true); y += 32;
+            if (js.Count == 0) { T(g, set.Live() ? Say("沒有收到工作回報", "No work reported") : Say("狀態板沒有開，點兩下打開", "The board is closed. Double-click"), 14, Mut, 16, y + 6, W - 32, false); return; }
+            for (int i = 0; i < Lines; i++) { var x = js[i]; bool wait = x.Status == "waiting"; if (wait) using (var p = Round(new RectangleF(8 * s, (y - 2) * s, (W - 16) * s, 54 * s), 9 * s)) using (var f = new SolidBrush(Color.FromArgb(60, 42, 34))) g.FillPath(f, p);
+                T(g, x.Title, 15, wait ? Peach : Ink, 16, y, W - 32 - 88, false); T(g, Took(x.Start), 13, Mut, W - 100, y + 1, 84, true); T(g, Doing(x), 13, wait ? Peach : Mut, 16, y + 21, W - 32 - 44, false); if (x.Total > 0) T(g, x.Done + "/" + x.Total, 13, Mut, W - 60, y + 21, 44, true); if (x.Total > 0) Line3(g, 16, y + 44, W - 32, 4, x.Done / (double)x.Total, Line, wait ? Amber : Orange); y += 58; }
+        } else if (kind == "usage") {
+            float half = (W - 32 - 20) / 2; T(g, Say("用量", "Usage"), 15, Ink, 16, y, 160, false); if (b.UsageAt != DateTime.MinValue) T(g, Clock(b.UsageAt) + Say(" 更新", " updated"), 13, Mut, 120, y + 1, W - 136, true); y += 28;
+            Cell(g, Say("五小時已用", "5-hour used"), b.Of("five"), 16, y, half, 23, 13); Cell(g, Say("每週已用", "Weekly used"), b.Of("week"), 16 + half + 20, y, half, 23, 13); y += 88;
+            if (b.HasDuet) { T(g, Say("Duet 額度", "Duet credit"), 13, Mut, 16, y + 4, 140, false); T(g, "US$" + b.DuetUsed.ToString("0.00") + " / " + b.DuetTotal.ToString("0"), 13, Ink, 150, y + 4, W - 166, true); Bar(g, 16, y + 27, W - 32, b.DuetTotal > 0 ? b.DuetUsed / b.DuetTotal : 0, Orange); y += 50; }
+            if (b.Renew > DateTime.Now) { int d = (b.Renew.Date - DateTime.Now.Date).Days; T(g, Say("Pro 續約", "Pro renews"), 13, Mut, 16, y, 120, false); T(g, Clock(b.Renew).Split(' ')[0] + (Clock(b.Renew).Split(' ').Length > 2 ? " " + Clock(b.Renew).Split(' ')[1] : "") + (d < 2 ? "" : Say("，" + d + " 天後", ", in " + d + " days")), 13, Ink, 136, y, W - 152, true); }
+        } else {
+            T(g, Say("接下來", "Next"), 15, Ink, 16, y, 200, false); y += 32; var soon = Soon(); int n = soon.Count; if (n == 0) T(g, Say("沒有排定的流程", "Nothing scheduled"), 14, Mut, 16, y, W - 32, false);
+            float side = 104; for (int i = 0; i < n; i++) { var x = b.Upcoming(soon[i]); T(g, x.Name, 14, Ink, 16, y, W - 32 - side, false); T(g, Clock(x.At), 14, Mut, W - 16 - side, y, side, true); y += 28; }
+        }
+    }
+
+    // The pet stands on the desktop with nothing around it: Windows takes a picture with its own transparency.
+    [StructLayout(LayoutKind.Sequential)] struct P2 { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential, Pack = 1)] struct Blend { public byte Op, Flags, Alpha, Format; }
+    [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr h, IntPtr screen, ref P2 at, ref P2 size, IntPtr from, ref P2 zero, int key, ref Blend how, int flags);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+    void Float() {
+        var f = Pets.Get(set.Mood, set.Frame, Width); if (f == null) return; IntPtr dc = GetDC(IntPtr.Zero), mem = CreateCompatibleDC(dc), pic = IntPtr.Zero, old = IntPtr.Zero;
+        try { pic = f.GetHbitmap(Color.FromArgb(0)); old = SelectObject(mem, pic); P2 at = new P2 { X = Left, Y = Top }, size = new P2 { X = Width, Y = Height }, zero = new P2(); var how = new Blend { Op = 0, Flags = 0, Alpha = 255, Format = 1 }; UpdateLayeredWindow(Handle, dc, ref at, ref size, mem, ref zero, 0, ref how, 2); }
+        finally { if (pic != IntPtr.Zero) { SelectObject(mem, old); DeleteObject(pic); } DeleteDC(mem); ReleaseDC(IntPtr.Zero, dc); }
     }
 }
